@@ -174,7 +174,7 @@ defmodule Aprs.UtilityHelpersTest do
       assert UtilityHelpers.position_resolution(1) == 185.2
       assert UtilityHelpers.position_resolution(2) == 1_852.0
       assert UtilityHelpers.position_resolution(3) == 18_520.0
-      assert UtilityHelpers.position_resolution(4) == 185_200.0
+      assert UtilityHelpers.position_resolution(4) == 111_120.0
     end
 
     test "uses unambiguous resolution for an unsupported ambiguity level" do

@@ -98,19 +98,37 @@ defmodule Aprs.StatusBoundaryTest do
 
   describe "beam heading and power" do
     test "reads a heading and power of digits" do
-      assert Status.parse("Hi^09") == %{data_type: :status, status_text: "Hi", beam_heading: 0, beam_power: 1000}
+      assert Status.parse("Hi^09") == %{data_type: :status, status_text: "Hi", beam_heading: 0, beam_power: 810}
     end
 
     test "reads the highest letters" do
-      assert Status.parse("Hi^ZZ") == %{data_type: :status, status_text: "Hi", beam_heading: 350, beam_power: 12_960}
+      assert Status.parse("Hi^ZZ") == %{data_type: :status, status_text: "Hi", beam_heading: 350, beam_power: 17_640}
     end
 
     test "reads the lowest letters" do
-      assert Status.parse("Hi^AA") == %{data_type: :status, status_text: "Hi", beam_heading: 100, beam_power: 1210}
+      assert Status.parse("Hi^AA") == %{data_type: :status, status_text: "Hi", beam_heading: 100, beam_power: 2890}
     end
 
     test "a beam can be the whole status" do
-      assert Status.parse("^B7") == %{data_type: :status, status_text: "", beam_heading: 110, beam_power: 640}
+      assert Status.parse("^B7") == %{data_type: :status, status_text: "", beam_heading: 110, beam_power: 490}
+    end
+
+    test "reads the ERP codes between 9 and A (APRS spec ch.16 table)" do
+      expected = %{":" => 1000, ";" => 1210, "<" => 1440, "=" => 1690, ">" => 1960, "?" => 2250, "@" => 2560}
+
+      for {code, watts} <- expected do
+        assert %{beam_power: ^watts} = Status.parse("Hi^B" <> code)
+      end
+    end
+
+    test "reads the ERP codes from A to K (APRS spec ch.16 table)" do
+      assert %{beam_power: 2890} = Status.parse("^BA")
+      assert %{beam_power: 7290} = Status.parse("^BK")
+    end
+
+    test "reads the other end of the ERP table (APRS spec ch.16 table)" do
+      assert %{beam_power: 10} = Status.parse("^B1")
+      assert %{beam_power: 810} = Status.parse("^B9")
     end
 
     test "a status shorter than three bytes has no beam" do
@@ -119,7 +137,7 @@ defmodule Aprs.StatusBoundaryTest do
     end
 
     test "characters just outside digits and A to Z are not a beam" do
-      for tail <- ["[A", "@A", "/A", ":A", "A[", "A@", "A/", "A:", "aA", "Aa"] do
+      for tail <- ["[A", "@A", "/A", ":A", "A[", "A/", "aA", "Aa"] do
         data = "Hi^" <> tail
         assert Status.parse(data) == %{data_type: :status, status_text: data}
       end

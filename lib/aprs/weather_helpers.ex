@@ -5,6 +5,11 @@ defmodule Aprs.WeatherHelpers do
 
   import Aprs.Guards
 
+  # A field with no value is written as a run of dots or of spaces (APRS spec,
+  # chapter 12).
+  defguardp is_missing(b) when b == ?. or b == ?\s
+  defguardp is_missing_run(a, b, c) when is_missing(a) and is_missing(b) and is_missing(c)
+
   @type weather_value :: integer() | float() | nil
   @type weather_values :: %{required(atom()) => weather_value()}
 
@@ -189,19 +194,20 @@ defmodule Aprs.WeatherHelpers do
     {:ok, rest, weather}
   end
 
-  defp consume_leading_wind(<<d1, d2, d3, ?/, ?., ?., ?., rest::binary>>, weather)
-       when is_digit(d1) and is_digit(d2) and is_digit(d3) do
+  defp consume_leading_wind(<<d1, d2, d3, ?/, m1, m2, m3, rest::binary>>, weather)
+       when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_missing_run(m1, m2, m3) do
     weather = %{weather | wind_direction: normalize_wind_direction(three_digits(d1, d2, d3))}
     {:ok, rest, weather}
   end
 
-  defp consume_leading_wind(<<?., ?., ?., ?/, s1, s2, s3, rest::binary>>, weather)
-       when is_digit(s1) and is_digit(s2) and is_digit(s3) do
+  defp consume_leading_wind(<<m1, m2, m3, ?/, s1, s2, s3, rest::binary>>, weather)
+       when is_missing_run(m1, m2, m3) and is_digit(s1) and is_digit(s2) and is_digit(s3) do
     weather = %{weather | wind_speed: three_digits(s1, s2, s3)}
     {:ok, rest, weather}
   end
 
-  defp consume_leading_wind(<<?., ?., ?., ?/, ?., ?., ?., rest::binary>>, weather) do
+  defp consume_leading_wind(<<m1, m2, m3, ?/, m4, m5, m6, rest::binary>>, weather)
+       when is_missing_run(m1, m2, m3) and is_missing_run(m4, m5, m6) do
     {:ok, rest, weather}
   end
 
@@ -212,7 +218,7 @@ defmodule Aprs.WeatherHelpers do
     {:ok, rest, weather}
   end
 
-  defp consume_leading_wind(<<?c, ?., ?., ?., rest::binary>>, weather) do
+  defp consume_leading_wind(<<?c, m1, m2, m3, rest::binary>>, weather) when is_missing_run(m1, m2, m3) do
     {rest, weather} = consume_positionless_speed(rest, weather)
     {:ok, rest, weather}
   end
@@ -231,14 +237,30 @@ defmodule Aprs.WeatherHelpers do
     {rest, %{weather | wind_speed: three_digits(s1, s2, s3)}}
   end
 
+  defp consume_positionless_speed(<<?s, m1, m2, m3, rest::binary>>, weather) when is_missing_run(m1, m2, m3) do
+    {rest, weather}
+  end
+
   defp consume_positionless_speed(data, weather), do: {data, weather}
 
   @spec scan_tokens(binary(), weather_values()) :: {weather_values(), binary()}
+  defp scan_tokens(<<marker, m1, m2, m3, rest::binary>>, weather)
+       when marker in [?g, ?t, ?r, ?p, ?P, ?L, ?l, ?s] and is_missing_run(m1, m2, m3) do
+    scan_tokens(rest, weather)
+  end
+
+  defp scan_tokens(<<?h, m1, m2, rest::binary>>, weather) when is_missing(m1) and is_missing(m2) do
+    scan_tokens(rest, weather)
+  end
+
+  defp scan_tokens(<<?b, m1, m2, m3, m4, m5, rest::binary>>, weather)
+       when is_missing(m1) and is_missing(m2) and is_missing(m3) and is_missing(m4) and is_missing(m5) do
+    scan_tokens(rest, weather)
+  end
+
   defp scan_tokens(<<?g, d1, d2, d3, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) and is_digit(d3) do
     scan_tokens(rest, %{weather | wind_gust: three_digits(d1, d2, d3)})
   end
-
-  defp scan_tokens(<<?g, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
 
   defp scan_tokens(<<?t, ?-, digit, rest::binary>>, weather) when is_digit(digit) do
     {temperature, rest} = consume_digits(rest, digit - ?0)
@@ -250,40 +272,28 @@ defmodule Aprs.WeatherHelpers do
     scan_tokens(rest, %{weather | temperature: temperature})
   end
 
-  defp scan_tokens(<<?t, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
-
   defp scan_tokens(<<?r, d1, d2, d3, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) and is_digit(d3) do
     scan_tokens(rest, %{weather | rain_1h: three_digits(d1, d2, d3) / 100.0})
   end
-
-  defp scan_tokens(<<?r, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
 
   defp scan_tokens(<<?p, d1, d2, d3, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) and is_digit(d3) do
     scan_tokens(rest, %{weather | rain_24h: three_digits(d1, d2, d3) / 100.0})
   end
 
-  defp scan_tokens(<<?p, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
-
   defp scan_tokens(<<?P, d1, d2, d3, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) and is_digit(d3) do
     scan_tokens(rest, %{weather | rain_since_midnight: three_digits(d1, d2, d3) / 100.0})
   end
-
-  defp scan_tokens(<<?P, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
 
   defp scan_tokens(<<?h, d1, d2, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) do
     humidity = d1 |> two_digits(d2) |> normalize_humidity()
     scan_tokens(rest, %{weather | humidity: humidity})
   end
 
-  defp scan_tokens(<<?h, ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
-
   defp scan_tokens(<<?b, d1, d2, d3, d4, d5, rest::binary>>, weather)
        when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) and is_digit(d5) do
     pressure = five_digits(d1, d2, d3, d4, d5) / 10.0
     scan_tokens(rest, %{weather | pressure: pressure})
   end
-
-  defp scan_tokens(<<?b, ?., ?., ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
 
   defp scan_tokens(<<?L, d1, d2, d3, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) and is_digit(d3) do
     scan_tokens(rest, %{weather | luminosity: three_digits(d1, d2, d3)})
@@ -293,15 +303,9 @@ defmodule Aprs.WeatherHelpers do
     scan_tokens(rest, %{weather | luminosity: 1000 + three_digits(d1, d2, d3)})
   end
 
-  defp scan_tokens(<<marker, ?., ?., ?., rest::binary>>, weather) when marker in [?L, ?l] do
-    scan_tokens(rest, weather)
-  end
-
   defp scan_tokens(<<?s, d1, d2, d3, rest::binary>>, weather) when is_digit(d1) and is_digit(d2) and is_digit(d3) do
     scan_tokens(rest, %{weather | snow: three_digits(d1, d2, d3) / 10.0})
   end
-
-  defp scan_tokens(<<?s, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
 
   defp scan_tokens(<<?#, digit, rest::binary>>, weather) when is_digit(digit) do
     scan_tokens(skip_digits(rest), weather)

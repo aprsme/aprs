@@ -61,7 +61,10 @@ defmodule Aprs.DeviceParser do
   def extract_device_identifier(_packet), do: nil
 
   @spec destination_identifier(binary()) :: binary()
-  defp destination_identifier(destination), do: binary_slice(destination, 0, 6)
+  defp destination_identifier(destination) do
+    [call | _ssid] = :binary.split(destination, "-")
+    binary_slice(call, 0, 6)
+  end
 
   # A comment shorter than the suffix makes binary_part/3 raise, which fails
   # the guard, so the clause does not match.

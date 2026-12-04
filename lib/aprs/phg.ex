@@ -31,7 +31,7 @@ defmodule Aprs.PHG do
 
   # Parse PHG format
   defp parse_phg_data(<<?P, ?H, ?G, p::8, h::8, g::8, d::8, _::binary>>)
-       when p >= ?0 and p <= ?9 and h >= ?0 and h <= ?9 and g >= ?0 and g <= ?9 and d >= ?0 and d <= ?9 do
+       when p >= ?0 and p <= ?9 and h >= ?0 and h <= ?~ and g >= ?0 and g <= ?9 and d >= ?0 and d <= ?9 do
     %{
       phg: <<p, h, g, d>>,
       data_type: :phg_data,
@@ -41,7 +41,7 @@ defmodule Aprs.PHG do
 
   # Parse DFS format
   defp parse_phg_data(<<?D, ?F, ?S, s::8, h::8, g::8, d::8, _::binary>>)
-       when s >= ?0 and s <= ?9 and h >= ?0 and h <= ?9 and g >= ?0 and g <= ?9 and d >= ?0 and d <= ?9 do
+       when s >= ?0 and s <= ?9 and h >= ?0 and h <= ?~ and g >= ?0 and g <= ?9 and d >= ?0 and d <= ?9 do
     %{
       dfs: <<s, h, g, d>>,
       data_type: :df_report,

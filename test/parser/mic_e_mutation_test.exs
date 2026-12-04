@@ -196,16 +196,18 @@ defmodule Aprs.MicEDecodingTest do
       end
     end
 
-    test "takes the message type from the first position that has one" do
-      assert MicE.parse(@neutral_info, "A0PP00").message_type == :custom
-      assert MicE.parse(@neutral_info, "AP0P00").message_type == :custom
-      assert MicE.parse(@neutral_info, "PA0P00").message_type == :standard
-      assert MicE.parse(@neutral_info, "P0AP00").message_type == :standard
-      assert MicE.parse(@neutral_info, "0APP00").message_type == :custom
-      assert MicE.parse(@neutral_info, "0PAP00").message_type == :standard
+    test "takes the message type from the positions that have one" do
       assert MicE.parse(@neutral_info, "00AP00").message_type == :custom
+      assert MicE.parse(@neutral_info, "A0AP00").message_type == :custom
       assert MicE.parse(@neutral_info, "00PP00").message_type == :standard
+      assert MicE.parse(@neutral_info, "P0PP00").message_type == :standard
       assert MicE.parse(@neutral_info, "000P00").message_type == nil
+    end
+
+    test "a mixture of standard and custom message bits is unknown (APRS spec ch.10)" do
+      for destination <- ["A0PP00", "AP0P00", "PA0P00", "P0AP00", "0APP00", "0PAP00", "APA000"] do
+        assert MicE.parse(@neutral_info, destination).message_type == :unknown
+      end
     end
 
     test "reports all three message bits" do

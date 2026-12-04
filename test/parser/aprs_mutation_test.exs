@@ -589,7 +589,7 @@ defmodule Aprs.AprsMutationTest do
     test "telemetry in a position comment is copied to mbits" do
       payload = "!!" <> String.duplicate("!!", 5) <> "!&"
 
-      assert parse!("N0CALL>APRS:!4903.50N/07201.75W-|" <> payload <> "|").mbits == "00000101"
+      assert parse!("N0CALL>APRS:!4903.50N/07201.75W-|" <> payload <> "|").mbits == "10100000"
     end
 
     test "a lowercase altitude marker is decoded and its text stays in the comment" do

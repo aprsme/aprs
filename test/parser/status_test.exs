@@ -42,7 +42,7 @@ defmodule Aprs.StatusTest do
     test "extracts trailing beam heading and power" do
       assert Status.parse("Hello^B7") == %{
                beam_heading: 110,
-               beam_power: 640,
+               beam_power: 490,
                data_type: :status,
                status_text: "Hello"
              }
@@ -55,7 +55,7 @@ defmodule Aprs.StatusTest do
 
       assert Map.delete(result, :timestamp) == %{
                beam_heading: 110,
-               beam_power: 640,
+               beam_power: 490,
                data_type: :status,
                grid_locator: "IO91SX",
                status_text: "Net control",

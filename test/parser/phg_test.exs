@@ -31,6 +31,12 @@ defmodule Aprs.PHGTest do
       end
     end
 
+    test "accepts height codes above 9 (APRS spec ch.7: ':' is 10240 feet)" do
+      assert PHG.parse("PHG5:32") == %{phg: "5:32", data_type: :phg_data, raw_data: "PHG5:32"}
+      assert PHG.parse("#PHG5:32/hello") == %{phg: "5:32", data_type: :phg_data, raw_data: "PHG5:32"}
+      assert PHG.parse("DFS2;60") == %{dfs: "2;60", data_type: :df_report, raw_data: "DFS2;60"}
+    end
+
     test "returns the PHG digits and the canonical raw string, dropping a leading # and trailing text" do
       assert PHG.parse("#PHG5132/comment") == %{phg: "5132", data_type: :phg_data, raw_data: "PHG5132"}
     end
@@ -55,10 +61,12 @@ defmodule Aprs.PHGTest do
         end
       end
 
-      test "#{prefix} rejects / and : as digit #{position + 1}" do
+      test "#{prefix} rejects out-of-range bytes as digit #{position + 1}" do
         prefix = unquote(prefix)
+        # The height code may be any ASCII character from 0 up (APRS spec ch.7).
+        rejected = if unquote(position) == 1, do: ["/", <<127>>], else: ["/", ":"]
 
-        for byte <- ["/", ":"] do
+        for byte <- rejected do
           data =
             prefix <> String.duplicate("5", unquote(position)) <> byte <> String.duplicate("5", 3 - unquote(position))
 

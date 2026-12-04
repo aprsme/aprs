@@ -105,11 +105,14 @@ defmodule Aprs.TelemetryFromComment do
     end
   end
 
+  # B1 is the least significant bit and is listed first, as in the `T#` form:
+  # decimal 1 is `10000000` (APRS spec, chapter 13).
   @spec format_bits(non_neg_integer()) :: String.t()
   defp format_bits(value) do
     value
     |> rem(256)
     |> Integer.to_string(2)
     |> String.pad_leading(8, "0")
+    |> String.reverse()
   end
 end
