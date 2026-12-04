@@ -22,6 +22,10 @@ defmodule Aprs.MixProject do
     ]
   end
 
+  def cli do
+    [preferred_envs: [laws: :test]]
+  end
+
   def application do
     [
       extra_applications: [:logger]
@@ -36,12 +40,17 @@ defmodule Aprs.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: :dev, runtime: false},
       {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
-      {:muex, "~> 0.13", only: [:dev, :test], runtime: false}
+      {:muex, "~> 0.13", only: [:dev, :test], runtime: false},
+      {:lynx, "~> 0.2", only: [:dev, :test]}
     ]
   end
 
   defp aliases do
-    [muex: [&use_bsd_cp_on_macos/1, "muex"]]
+    [
+      muex: [&use_bsd_cp_on_macos/1, "muex"],
+      # Lean proofs need `lake` on PATH, so the default `mix test` skips them.
+      laws: ["test --only laws"]
+    ]
   end
 
   # muex copies its sandboxes with `cp -Rc` on macOS, a BSD-only flag. The nix
