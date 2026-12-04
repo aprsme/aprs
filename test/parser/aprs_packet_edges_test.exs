@@ -63,11 +63,20 @@ defmodule Aprs.PacketEdgesTest do
       assert packet.comment == ""
     end
 
-    test "an uppercase subsquare is not a subsquare, so the square is reported" do
+    test "an uppercase subsquare is a subsquare, as in the APRS spec examples" do
       assert {:ok, packet} = Aprs.parse("N0CALL>APRS:[IO91SX]Hello")
 
+      assert packet.grid_locator == "IO91SX"
+      assert_in_delta packet.latitude, 51.979167, 0.000001
+      assert_in_delta packet.longitude, -0.458333, 0.000001
+      assert packet.comment == "Hello"
+    end
+
+    test "a subsquare letter past X is not a subsquare, so the square is reported" do
+      assert {:ok, packet} = Aprs.parse("N0CALL>APRS:[IO91YZ]Hello")
+
       assert packet.grid_locator == "IO91"
-      assert packet.comment == "SX]Hello"
+      assert packet.comment == "YZ]Hello"
     end
 
     test "the closing bracket is optional" do
@@ -155,11 +164,19 @@ defmodule Aprs.PacketEdgesTest do
       refute Map.has_key?(packet, :message_number)
     end
 
-    test "a reply-ack with no ack characters is not a message id" do
+    test "a reply-ack capable id with no ack pending is a message id (APRS spec ch.14: {MM})" do
       assert {:ok, packet} = Aprs.parse("N0CALL>APRS::TARGET   :hello{12}")
 
-      assert packet.message_text == "hello{12}"
-      refute Map.has_key?(packet, :message_number)
+      assert packet.message_text == "hello"
+      assert packet.message_number == "12"
+      refute Map.has_key?(packet, :message_ack)
+    end
+
+    test "an ack with a trailing brace is an acknowledgement" do
+      assert {:ok, packet} = Aprs.parse("N0CALL>APRS::TARGET   :ack12}")
+
+      assert packet.data_type == :message_ack
+      assert packet.message_number == "12"
     end
 
     test "a reply-ack with trailing text is not a message id" do

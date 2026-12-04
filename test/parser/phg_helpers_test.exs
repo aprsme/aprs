@@ -5,16 +5,16 @@ defmodule Aprs.PHGHelpersTest do
   alias Aprs.PHGHelpers
 
   describe "parse_phg_power/1" do
-    test "parses valid power values" do
-      assert PHGHelpers.parse_phg_power(?0) == {1, "1 watt"}
-      assert PHGHelpers.parse_phg_power(?1) == {4, "4 watts"}
-      assert PHGHelpers.parse_phg_power(?2) == {9, "9 watts"}
-      assert PHGHelpers.parse_phg_power(?3) == {16, "16 watts"}
-      assert PHGHelpers.parse_phg_power(?4) == {25, "25 watts"}
-      assert PHGHelpers.parse_phg_power(?5) == {36, "36 watts"}
-      assert PHGHelpers.parse_phg_power(?6) == {49, "49 watts"}
-      assert PHGHelpers.parse_phg_power(?7) == {64, "64 watts"}
-      assert PHGHelpers.parse_phg_power(?8) == {81, "81 watts"}
+    test "parses valid power values (APRS spec: the digit squared)" do
+      assert PHGHelpers.parse_phg_power(?0) == {0, "0 watts"}
+      assert PHGHelpers.parse_phg_power(?1) == {1, "1 watt"}
+      assert PHGHelpers.parse_phg_power(?2) == {4, "4 watts"}
+      assert PHGHelpers.parse_phg_power(?3) == {9, "9 watts"}
+      assert PHGHelpers.parse_phg_power(?4) == {16, "16 watts"}
+      assert PHGHelpers.parse_phg_power(?5) == {25, "25 watts"}
+      assert PHGHelpers.parse_phg_power(?6) == {36, "36 watts"}
+      assert PHGHelpers.parse_phg_power(?7) == {49, "49 watts"}
+      assert PHGHelpers.parse_phg_power(?8) == {64, "64 watts"}
       assert PHGHelpers.parse_phg_power(?9) == {81, "81 watts"}
     end
 
@@ -25,21 +25,20 @@ defmodule Aprs.PHGHelpersTest do
       assert PHGHelpers.parse_phg_power(255) == {nil, "Unknown power: " <> <<255>>}
     end
 
-    property "power values follow square pattern for digits 0-8" do
-      check all digit <- StreamData.integer(?0..?8) do
+    property "power values follow square pattern for digits 0-9" do
+      check all digit <- StreamData.integer(?0..?9) do
         {power, _description} = PHGHelpers.parse_phg_power(digit)
         digit_val = digit - ?0
-        expected_power = (digit_val + 1) * (digit_val + 1)
-        assert power == expected_power
+        assert power == digit_val * digit_val
       end
     end
 
     test "power descriptions are correctly formatted" do
-      {power, description} = PHGHelpers.parse_phg_power(?0)
+      {power, description} = PHGHelpers.parse_phg_power(?1)
       assert power == 1
       assert description == "1 watt"
 
-      {power, description} = PHGHelpers.parse_phg_power(?1)
+      {power, description} = PHGHelpers.parse_phg_power(?2)
       assert power == 4
       assert description == "4 watts"
     end
@@ -59,10 +58,16 @@ defmodule Aprs.PHGHelpersTest do
       assert PHGHelpers.parse_phg_height(?9) == {5120, "5120 feet"}
     end
 
+    test "codes above 9 keep doubling the height (APRS spec: ':' is 10240 ft, ';' is 20480 ft)" do
+      assert PHGHelpers.parse_phg_height(?:) == {10_240, "10240 feet"}
+      assert PHGHelpers.parse_phg_height(?;) == {20_480, "20480 feet"}
+      assert PHGHelpers.parse_phg_height(?<) == {40_960, "40960 feet"}
+    end
+
     test "handles invalid height values" do
-      assert PHGHelpers.parse_phg_height(?A) == {nil, "Unknown height: A"}
-      assert PHGHelpers.parse_phg_height(?Z) == {nil, "Unknown height: Z"}
-      assert PHGHelpers.parse_phg_height(?@) == {nil, "Unknown height: @"}
+      assert PHGHelpers.parse_phg_height(?/) == {nil, "Unknown height: /"}
+      assert PHGHelpers.parse_phg_height(?\s) == {nil, "Unknown height:  "}
+      assert PHGHelpers.parse_phg_height(127) == {nil, "Unknown height: " <> <<127>>}
     end
 
     property "height values follow power-of-2 pattern for digits 0-9" do
@@ -246,7 +251,8 @@ defmodule Aprs.PHGHelpersTest do
       assert {nil, _} = PHGHelpers.parse_phg_power(?9 + 1)
 
       assert {nil, _} = PHGHelpers.parse_phg_height(?0 - 1)
-      assert {nil, _} = PHGHelpers.parse_phg_height(?9 + 1)
+      assert {10_240, _} = PHGHelpers.parse_phg_height(?9 + 1)
+      assert {nil, _} = PHGHelpers.parse_phg_height(?~ + 1)
 
       assert {nil, _} = PHGHelpers.parse_phg_gain(?0 - 1)
       assert {nil, _} = PHGHelpers.parse_phg_gain(?9 + 1)

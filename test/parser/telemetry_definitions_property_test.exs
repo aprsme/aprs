@@ -86,7 +86,7 @@ defmodule Aprs.TelemetryDefinitionsPropertyTest do
       assert Telemetry.parse_definition(":BITS." <> rest) == %{
                data_type: :telemetry_bits,
                bits_sense: String.to_charlist(bits),
-               project_names: projects,
+               project_names: if(projects == [], do: [], else: [Enum.join(projects, ",")]),
                raw_data: rest
              }
     end

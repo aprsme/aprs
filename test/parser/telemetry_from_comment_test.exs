@@ -26,7 +26,14 @@ defmodule Aprs.TelemetryFromCommentTest do
       assert {telemetry, ""} = TelemetryFromComment.extract_telemetry_from_comment(comment)
       assert telemetry.seq == decode_pair("!&")
       assert telemetry.vals == Enum.map(analog_pairs, &decode_pair/1)
-      assert telemetry.bits == "10101010"
+      assert telemetry.bits == "01010101"
+    end
+
+    test "lists digital bit B1 first, so decimal 1 is 10000000 (APRS spec ch.13 example)" do
+      comment = "|" <> Enum.join(["!!", "!!", "!!", "!!", "!!", "!!", "!\""]) <> "|"
+
+      assert {telemetry, ""} = TelemetryFromComment.extract_telemetry_from_comment(comment)
+      assert telemetry.bits == "10000000"
     end
 
     test "rejects a nine-pair run and leaves the comment unchanged" do
@@ -220,5 +227,6 @@ defmodule Aprs.TelemetryFromCommentTest do
     |> rem(256)
     |> Integer.to_string(2)
     |> String.pad_leading(8, "0")
+    |> String.reverse()
   end
 end

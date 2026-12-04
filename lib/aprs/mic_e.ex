@@ -23,7 +23,7 @@ defmodule Aprs.MicE do
            west?: boolean(),
            longitude_plus_100?: boolean(),
            message_bits: {0 | 1, 0 | 1, 0 | 1},
-           message_type: nil | :custom | :standard
+           message_type: nil | :custom | :standard | :unknown
          }
 
   @typep info_field :: %{
@@ -136,7 +136,7 @@ defmodule Aprs.MicE do
         west?: is_p_to_z(c6),
         longitude_plus_100?: is_p_to_z(c5),
         message_bits: {bit1, bit2, bit3},
-        message_type: type1 || type2 || type3
+        message_type: message_type([type1, type2, type3])
       }
     else
       :error -> nil
@@ -144,6 +144,17 @@ defmodule Aprs.MicE do
   end
 
   defp parse_destination(_destination), do: nil
+
+  # Letters A to K mark custom message bits and P to Z standard ones. A mixture
+  # of the two makes the message type unknown (APRS spec, chapter 10).
+  @spec message_type([nil | :custom | :standard]) :: nil | :custom | :standard | :unknown
+  defp message_type(types) do
+    case types |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] -> nil
+      [type] -> type
+      _mixed -> :unknown
+    end
+  end
 
   # FAP centering: replace the digits that the ambiguity level blanks out with
   # the middle of the area they leave open. Latitude and longitude share it.

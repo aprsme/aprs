@@ -23,6 +23,9 @@ defmodule Aprs.TelemetryHelpersTest do
     test "parses decimal, integer, and scientific coefficients as floats" do
       assert TelemetryHelpers.parse_coefficient("123.45") == 123.45
       assert TelemetryHelpers.parse_coefficient("-12") == -12.0
+      assert TelemetryHelpers.parse_coefficient(".53") == 0.53
+      assert TelemetryHelpers.parse_coefficient("-.5") == -0.5
+      assert TelemetryHelpers.parse_coefficient("+.5") == 0.5
       assert TelemetryHelpers.parse_coefficient("1.23e4") == 12_300.0
       assert TelemetryHelpers.parse_coefficient("1.23E-4") == 0.000123
     end

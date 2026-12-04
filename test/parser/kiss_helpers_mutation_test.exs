@@ -32,6 +32,22 @@ defmodule Aprs.KISSHelpersMutationTest do
       assert KISSHelpers.kiss_to_tnc2(<<0xC0, 0x00>> <> payload <> <<0xC0>>) == payload
     end
 
+    test "accepts a data frame for any TNC port except 12, whose command byte is a frame end" do
+      for port <- Enum.to_list(0..11) ++ [13, 14, 15] do
+        assert KISSHelpers.kiss_to_tnc2(<<0xC0, port * 16, "abc", 0xC0>>) == "abc"
+      end
+    end
+
+    test "accepts repeated frame end bytes before the frame" do
+      assert KISSHelpers.kiss_to_tnc2(<<0xC0, 0xC0, 0xC0, 0x00, "a", 0xC0>>) == "a"
+    end
+
+    test "rejects a frame whose command is not a data frame" do
+      for command <- [0x01, 0x02, 0x06, 0xFF, 0x13] do
+        assert %{error_code: :packet_invalid} = KISSHelpers.kiss_to_tnc2(<<0xC0, command, "abc", 0xC0>>)
+      end
+    end
+
     test "rejects a frame without the data frame header" do
       assert KISSHelpers.kiss_to_tnc2("notkiss") == %{error_code: :packet_invalid, error_message: "Unknown error"}
     end

@@ -53,5 +53,22 @@ defmodule Aprs.CompressedSymbolTableTest do
                origin: :tbd
              }
     end
+
+    test "overlay digits arrive as the letters a to j and decode to 0 to 9 (APRS spec ch.21)" do
+      for {letter, digit} <- Enum.zip(?a..?j, ?0..?9) do
+        packet = "TEST>APRS:!" <> <<letter>> <> "5L!!<*e7>7P["
+        {:ok, parsed} = Aprs.parse(packet)
+
+        assert parsed.data_extended.symbol_table_id == <<digit>>
+        assert parsed.data_extended.compressed? == true
+      end
+    end
+
+    test "overlay letters A to Z and the table characters are kept as sent" do
+      for table <- ["/", "\\", "A", "Z"] do
+        {:ok, parsed} = Aprs.parse("TEST>APRS:!" <> table <> "5L!!<*e7>7P[")
+        assert parsed.data_extended.symbol_table_id == table
+      end
+    end
   end
 end

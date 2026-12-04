@@ -11,6 +11,8 @@ defmodule Aprs.Status do
   defguardp is_grid_field(b) when (b >= ?A and b <= ?R) or (b >= ?a and b <= ?r)
   defguardp is_grid_subsquare(b) when (b >= ?A and b <= ?X) or (b >= ?a and b <= ?x)
   defguardp is_base36(b) when is_digit(b) or (b >= ?A and b <= ?Z)
+  # The ERP code continues past 9 through `:` to `@`, then A to Z.
+  defguardp is_erp_code(b) when b >= ?0 and b <= ?Z
 
   @doc """
   Parse an APRS status report, with or without its `>` data type indicator.
@@ -78,17 +80,16 @@ defmodule Aprs.Status do
 
   defp extend_grid_locator(_grid, _rest, data), do: {nil, nil, nil, data}
 
-  @spec extract_beam(binary()) :: {non_neg_integer() | nil, pos_integer() | nil, binary()}
+  @spec extract_beam(binary()) :: {non_neg_integer() | nil, non_neg_integer() | nil, binary()}
   defp extract_beam(data) do
     # A negative size never matches, so a status shorter than three bytes has no beam.
     status_size = byte_size(data) - 3
 
     case data do
       <<status_text::binary-size(^status_size), ?^, heading, power>>
-      when is_base36(heading) and is_base36(power) ->
-        heading_index = base36_index(heading)
-        power_index = base36_index(power) + 1
-        {heading_index * 10, power_index * power_index * 10, status_text}
+      when is_base36(heading) and is_erp_code(power) ->
+        erp_index = power - ?0
+        {base36_index(heading) * 10, erp_index * erp_index * 10, status_text}
 
       _ ->
         {nil, nil, data}

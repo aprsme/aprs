@@ -9,6 +9,12 @@ defmodule Aprs.DeviceParserTest do
       assert DeviceParser.extract_device_identifier(%{destination: "SHORT"}) == "SHORT"
     end
 
+    test "drops the destination SSID from a short destination" do
+      assert DeviceParser.extract_device_identifier(%{destination: "APRS-1"}) == "APRS"
+      assert DeviceParser.extract_device_identifier(%{destination: "APK004-1"}) == "APK004"
+      assert DeviceParser.extract_device_identifier("N0CALL>APRS-3,WIDE1-1:>x") == "APRS"
+    end
+
     test "identifies Kenwood handhelds from the Mic-E comment" do
       assert mic_e_device(:mic_e, ">status^") == "APK004"
       assert mic_e_device(:mic_e_old, ">status=") == "APK003"

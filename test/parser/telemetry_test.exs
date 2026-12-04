@@ -93,16 +93,43 @@ defmodule Aprs.TelemetryTest do
       refute Map.has_key?(result, :mbits)
     end
 
-    test "keeps the literal Mic-E telemetry sequence" do
-      result = Telemetry.parse("T#MIC199,000,000,000,000,00000000")
+    test "splits the Mic-E telemetry marker from the first value (APRS spec ch.13 example)" do
+      result = Telemetry.parse("T#MIC199,000,255,073,123,01101001")
 
       assert result.telemetry == %{
-               seq: "MIC199",
-               vals: [0.0, 0.0, 0.0, 0.0],
-               bits: "00000000"
+               seq: "MIC",
+               vals: [199.0, 0.0, 255.0, 73.0, 123.0],
+               bits: "01101001"
              }
 
-      assert result.mbits == "00000000"
+      assert result.mbits == "01101001"
+    end
+
+    test "keeps a bare Mic-E marker as the sequence" do
+      assert Telemetry.parse("T#MIC,1,2,3,4,5").telemetry == %{seq: "MIC", vals: [1.0, 2.0, 3.0, 4.0, 5.0], bits: nil}
+    end
+
+    test "reads a comment glued to the digital bits" do
+      assert Telemetry.parse("T#005,1,2,3,4,5,01101001Comment").telemetry.bits == "01101001"
+      assert Telemetry.parse("T#005,1,2,3,4,5,01101001Comment").comment == "Comment"
+    end
+
+    test "reads a comment separated from the digital bits by a space" do
+      result = Telemetry.parse("T#005,1,2,3,4,5,01101001 Battery low")
+
+      assert result.telemetry.bits == "01101001"
+      assert result.comment == "Battery low"
+    end
+
+    test "reads a comment after a comma, including commas inside it" do
+      result = Telemetry.parse("T#005,1,2,3,4,5,01101001,Battery low, replace soon")
+
+      assert result.telemetry.bits == "01101001"
+      assert result.comment == "Battery low, replace soon"
+    end
+
+    test "has no comment key when nothing follows the bits" do
+      refute Map.has_key?(Telemetry.parse("T#005,1,2,3,4,5,01101001"), :comment)
     end
 
     test "uses nil for unparseable analog values" do
@@ -130,7 +157,7 @@ defmodule Aprs.TelemetryTest do
              }
 
       assert Telemetry.parse(":UNIT.V,A,degC").units == ["V", "A", "degC"]
-      assert Telemetry.parse(":BITS.101010,foo,bar").project_names == ["foo", "bar"]
+      assert Telemetry.parse(":BITS.101010,foo,bar").project_names == ["foo,bar"]
     end
 
     test "parses empty :BITS. definition" do
@@ -170,37 +197,55 @@ defmodule Aprs.TelemetryTest do
              }
     end
 
-    test "skips empty parameter names" do
-      assert Telemetry.parse_definition("PARM.Battery,,Temp,") == %{
+    test "keeps empty parameter names so later channels stay in position" do
+      assert Telemetry.parse_definition("PARM.Battery,Btemp,,Pres") == %{
                data_type: :telemetry_parameters,
-               parameter_names: ["Battery", "Temp"],
-               raw_data: "Battery,,Temp,"
+               parameter_names: ["Battery", "Btemp", "", "Pres"],
+               raw_data: "Battery,Btemp,,Pres"
              }
     end
 
-    test "skips empty unit labels" do
+    test "drops empty trailing parameter names" do
+      assert Telemetry.parse_definition("PARM.Battery,,Temp,").parameter_names == ["Battery", "", "Temp"]
+    end
+
+    test "keeps empty unit labels so later channels stay in position" do
       assert Telemetry.parse_definition("UNIT.Volts,,Deg.F,") == %{
                data_type: :telemetry_units,
-               units: ["Volts", "Deg.F"],
+               units: ["Volts", "", "Deg.F"],
                raw_data: "Volts,,Deg.F,"
              }
     end
 
-    test "skips empty equation coefficients" do
-      assert Telemetry.parse_definition("EQNS.0,1,0,,0,2.5,0") == %{
+    test "keeps empty equation coefficients as nil so later channels stay in position" do
+      assert Telemetry.parse_definition("EQNS.0,5.2,0,,,,3,4.39,49") == %{
                data_type: :telemetry_equations,
-               equations: [%{a: 0.0, b: 1.0, c: 0.0}, %{a: 0.0, b: 2.5, c: 0.0}],
-               raw_data: "0,1,0,,0,2.5,0"
+               equations: [
+                 %{a: 0.0, b: 5.2, c: 0.0},
+                 %{a: nil, b: nil, c: nil},
+                 %{a: 3.0, b: 4.39, c: 49.0}
+               ],
+               raw_data: "0,5.2,0,,,,3,4.39,49"
              }
     end
 
-    test "skips empty bit definition fields" do
-      assert Telemetry.parse_definition("BITS.11111111,,Project") == %{
+    test "reads a coefficient written without a leading zero (APRS spec ch.13 example)" do
+      assert [%{b: 0.53}] = Telemetry.parse_definition("EQNS.0,.53,-32").equations
+      assert [%{b: -0.5}] = Telemetry.parse_definition("EQNS.0,-.5,1").equations
+    end
+
+    test "keeps commas inside the project title" do
+      assert Telemetry.parse_definition("BITS.10110000,Big Balloon, Part 2") == %{
                data_type: :telemetry_bits,
-               bits_sense: ~c"11111111",
-               project_names: ["Project"],
-               raw_data: "11111111,,Project"
+               bits_sense: ~c"10110000",
+               project_names: ["Big Balloon, Part 2"],
+               raw_data: "10110000,Big Balloon, Part 2"
              }
+    end
+
+    test "has no project title when the field is empty" do
+      assert Telemetry.parse_definition("BITS.11111111,").project_names == []
+      assert Telemetry.parse_definition("BITS.11111111").project_names == []
     end
 
     test "returns nil for an unknown definition" do

@@ -3,6 +3,8 @@ defmodule Aprs.PHGHelpers do
   PHG/DF helper functions for APRS.
   """
 
+  import Bitwise, only: [<<<: 2]
+
   @type phg_power :: {integer() | nil, String.t()}
   @type phg_height :: {integer() | nil, String.t()}
   @type phg_gain :: {integer() | nil, String.t()}
@@ -12,25 +14,31 @@ defmodule Aprs.PHGHelpers do
   @doc """
   Decode the P digit of a PHG value into `{watts, description}`.
 
-  An unrecognised digit gives `{nil, description}`.
+  APRS spec, chapter 7: the transmitter power is the digit squared, so `0` to
+  `9` give 0, 1, 4, 9, 16, 25, 36, 49, 64 and 81 watts. An unrecognised digit
+  gives `{nil, description}`.
   """
   @spec parse_phg_power(integer()) :: phg_power
-  def parse_phg_power(?0), do: {1, "1 watt"}
-  def parse_phg_power(?1), do: {4, "4 watts"}
-  def parse_phg_power(?2), do: {9, "9 watts"}
-  def parse_phg_power(?3), do: {16, "16 watts"}
-  def parse_phg_power(?4), do: {25, "25 watts"}
-  def parse_phg_power(?5), do: {36, "36 watts"}
-  def parse_phg_power(?6), do: {49, "49 watts"}
-  def parse_phg_power(?7), do: {64, "64 watts"}
-  def parse_phg_power(?8), do: {81, "81 watts"}
+  def parse_phg_power(?0), do: {0, "0 watts"}
+  def parse_phg_power(?1), do: {1, "1 watt"}
+  def parse_phg_power(?2), do: {4, "4 watts"}
+  def parse_phg_power(?3), do: {9, "9 watts"}
+  def parse_phg_power(?4), do: {16, "16 watts"}
+  def parse_phg_power(?5), do: {25, "25 watts"}
+  def parse_phg_power(?6), do: {36, "36 watts"}
+  def parse_phg_power(?7), do: {49, "49 watts"}
+  def parse_phg_power(?8), do: {64, "64 watts"}
   def parse_phg_power(?9), do: {81, "81 watts"}
   def parse_phg_power(p), do: {nil, "Unknown power: #{<<p>>}"}
 
   @doc """
   Decode the H digit of a PHG value into `{feet, description}`.
 
-  An unrecognised digit gives `{nil, description}`.
+  APRS spec, chapter 7: the antenna height above average terrain is
+  `10 * 2^h` feet, so `0` to `9` give 10 to 5120 feet. The code may be any
+  ASCII character from `0` upward for balloons, aircraft and satellites: `:`
+  is 10240 feet, `;` is 20480 feet, and so on up to `~`. Anything else gives
+  `{nil, description}`.
   """
   @spec parse_phg_height(integer()) :: phg_height
   def parse_phg_height(?0), do: {10, "10 feet"}
@@ -43,6 +51,12 @@ defmodule Aprs.PHGHelpers do
   def parse_phg_height(?7), do: {1280, "1280 feet"}
   def parse_phg_height(?8), do: {2560, "2560 feet"}
   def parse_phg_height(?9), do: {5120, "5120 feet"}
+
+  def parse_phg_height(h) when h in ?:..?~ do
+    feet = 10 <<< (h - ?0)
+    {feet, Integer.to_string(feet) <> " feet"}
+  end
+
   def parse_phg_height(h), do: {nil, "Unknown height: #{<<h>>}"}
 
   @doc """

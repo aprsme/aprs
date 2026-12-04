@@ -14,7 +14,8 @@ defmodule Aprs.UtilityHelpers do
 
   Day-hour-minute timestamps which would otherwise be in the future are resolved
   against the previous month. Hour-minute-second timestamps similarly resolve
-  against the previous day.
+  against the previous day. Month-day-hour-minute timestamps (eight digits, as
+  in a positionless weather report) resolve against the previous year.
   """
   @spec parse_timestamp(String.t(), DateTime.t()) :: integer() | nil
   def parse_timestamp(time, now \\ Aprs.Clock.utc_now())
@@ -30,6 +31,10 @@ defmodule Aprs.UtilityHelpers do
 
   def parse_timestamp(<<hms::binary-size(6), ?h>>, %DateTime{year: year, month: month, day: day} = now) do
     parse_hms(hms, year, month, day, DateTime.to_unix(now))
+  end
+
+  def parse_timestamp(<<mdhm::binary-size(8)>>, %DateTime{year: year} = now) do
+    parse_mdhm(mdhm, year, DateTime.to_unix(now))
   end
 
   def parse_timestamp(_, _), do: nil
@@ -51,6 +56,39 @@ defmodule Aprs.UtilityHelpers do
   end
 
   defp parse_dhm(_, _, _, _), do: nil
+
+  # The positionless weather form: month, day, hour and minute in UTC. A date
+  # still to come is last year's.
+  @spec parse_mdhm(binary(), integer(), integer()) :: integer() | nil
+  defp parse_mdhm(
+         <<month::binary-size(2), day::binary-size(2), hour::binary-size(2), minute::binary-size(2)>>,
+         year,
+         now_unix
+       ) do
+    with {:ok, month} when month in 1..12 <- two_digits(month),
+         {:ok, day} <- two_digits(day),
+         {:ok, hour} when hour <= 23 <- two_digits(hour),
+         {:ok, minute} when minute <= 59 <- two_digits(minute) do
+      build_mdhm_timestamp(year, month, day, hour, minute, now_unix)
+    else
+      _invalid -> nil
+    end
+  end
+
+  @spec two_digits(binary()) :: {:ok, non_neg_integer()} | :error
+  defp two_digits(<<tens, ones>>) when is_digit(tens) and is_digit(ones), do: {:ok, decimal_pair(tens, ones)}
+  defp two_digits(_), do: :error
+
+  @spec build_mdhm_timestamp(integer(), 1..12, integer(), integer(), integer(), integer()) :: integer() | nil
+  defp build_mdhm_timestamp(year, month, day, hour, minute, now_unix) do
+    case build_unix_timestamp(year, month, day, hour, minute, 0) do
+      timestamp when is_integer(timestamp) and timestamp > now_unix + @future_tolerance_seconds ->
+        build_unix_timestamp(year - 1, month, day, hour, minute, 0)
+
+      timestamp ->
+        timestamp
+    end
+  end
 
   @spec parse_hms(binary(), integer(), 1..12, 1..31, integer()) :: integer() | nil
   defp parse_hms(<<h1, h2, m1, m2, s1, s2>>, year, month, day, now_unix)
@@ -159,7 +197,7 @@ defmodule Aprs.UtilityHelpers do
   def position_resolution(1), do: 185.2
   def position_resolution(2), do: 1_852.0
   def position_resolution(3), do: 18_520.0
-  def position_resolution(4), do: 185_200.0
+  def position_resolution(4), do: 111_120.0
   def position_resolution(_), do: 18.52
 
   @doc """

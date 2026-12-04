@@ -4,6 +4,20 @@ defmodule Aprs.WeatherHelpersTest do
 
   alias Aprs.WeatherHelpers
 
+  @empty %{
+    wind_direction: nil,
+    wind_speed: nil,
+    wind_gust: nil,
+    temperature: nil,
+    rain_1h: nil,
+    rain_24h: nil,
+    rain_since_midnight: nil,
+    humidity: nil,
+    pressure: nil,
+    luminosity: nil,
+    snow: nil
+  }
+
   describe "extract_timestamp_and_data/1" do
     test "extracts an eight-digit MDHM timestamp only at the start and leaves the c marker" do
       assert WeatherHelpers.extract_timestamp_and_data("10090556c220s004") ==
@@ -113,6 +127,28 @@ defmodule Aprs.WeatherHelpersTest do
     end
   end
 
+  describe "missing values written as spaces (APRS spec ch.12)" do
+    test "reads the fields after positionless wind and gust written as spaces" do
+      assert WeatherHelpers.scan_weather_data("c   s   g   t   P012Jim") ==
+               {%{@empty | rain_since_midnight: 0.12}, "Jim"}
+    end
+
+    test "skips a gust written as spaces and keeps the fields after it" do
+      assert WeatherHelpers.scan_weather_data("220/004g   t077r000") ==
+               {%{@empty | wind_direction: 220, wind_speed: 4, temperature: 77, rain_1h: 0.0}, ""}
+    end
+
+    test "skips every field that can be written as spaces" do
+      data = "   /   g   t   r   p   P   h  b     L   s   "
+      assert WeatherHelpers.scan_weather_data(data) == {@empty, ""}
+    end
+
+    test "reads a value after a field written as spaces" do
+      assert WeatherHelpers.scan_weather_data("t   h50b10132") ==
+               {%{@empty | humidity: 50, pressure: 1013.2}, ""}
+    end
+  end
+
   describe "timestamp edge cases" do
     test "ignores an eight-digit timestamp when any of its bytes is not a digit" do
       for position <- 0..7 do
@@ -137,20 +173,6 @@ defmodule Aprs.WeatherHelpersTest do
   end
 
   describe "scan_weather_data/1 field boundaries" do
-    @empty %{
-      wind_direction: nil,
-      wind_speed: nil,
-      wind_gust: nil,
-      temperature: nil,
-      rain_1h: nil,
-      rain_24h: nil,
-      rain_since_midnight: nil,
-      humidity: nil,
-      pressure: nil,
-      luminosity: nil,
-      snow: nil
-    }
-
     @tag input: nil
     test "rejects non-binary input", %{input: input} do
       assert_raise FunctionClauseError, ~r"Aprs\.WeatherHelpers\.scan_weather_data/1", fn ->

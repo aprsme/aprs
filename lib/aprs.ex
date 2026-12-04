@@ -837,7 +837,8 @@ defmodule Aprs do
   end
 
   # Message id: `{` followed by 1-5 alphanumerics with no closing brace, or the
-  # APRS 1.1 reply-ack form `{MM}AA`.
+  # APRS 1.1 reply-ack form `{MM}AA`. `AA` is null when no ack is pending, so
+  # `{MM}` is a message id too.
   @spec split_message_id(String.t()) :: {String.t(), String.t() | nil, String.t() | nil}
   defp split_message_id(body) do
     case last_brace_index(body, 0, :error) do
@@ -872,9 +873,10 @@ defmodule Aprs do
     end
   end
 
-  @spec parse_reply_ack(String.t(), binary()) :: {:ok, String.t(), String.t()} | :error
+  @spec parse_reply_ack(String.t(), binary()) :: {:ok, String.t(), String.t() | nil} | :error
   defp parse_reply_ack(id, tail) do
     case take_alphanumeric(tail, 5, <<>>) do
+      {<<>>, <<>>} -> {:ok, id, nil}
       {<<>>, _} -> :error
       {ack, <<>>} -> {:ok, id, ack}
       {_ack, _rest} -> :error
@@ -1088,6 +1090,12 @@ defmodule Aprs do
     }
   end
 
+  # A compressed position sends the overlay digits 0 to 9 as the letters a to j,
+  # so that they cannot be mistaken for the base-91 digits (APRS spec, ch.21).
+  @spec compressed_symbol_table(String.t()) :: String.t()
+  defp compressed_symbol_table(<<letter>>) when letter >= ?a and letter <= ?j, do: <<letter - ?a + ?0>>
+  defp compressed_symbol_table(table), do: table
+
   @spec build_compressed_position(String.t(), float(), float(), String.t(), binary(), binary(), String.t()) :: map()
   defp build_compressed_position(sym_table_id, lat, lon, symbol_code, cs, compression_type, comment) do
     compressed_cs = CompressedPositionHelpers.convert_compressed_cs(cs, compression_type)
@@ -1102,7 +1110,7 @@ defmodule Aprs do
     %{
       latitude: lat,
       longitude: lon,
-      symbol_table_id: sym_table_id,
+      symbol_table_id: compressed_symbol_table(sym_table_id),
       symbol_code: symbol_code,
       comment: String.trim(cleaned_comment),
       position_format: :compressed,
@@ -1678,7 +1686,8 @@ defmodule Aprs do
 
   @spec parse_maidenhead(String.t()) :: map()
   defp parse_maidenhead(<<f1, f2, s1, s2, r1, r2, rest::binary>>)
-       when f1 in ?A..?R and f2 in ?A..?R and is_digit(s1) and is_digit(s2) and r1 in ?a..?x and r2 in ?a..?x do
+       when f1 in ?A..?R and f2 in ?A..?R and is_digit(s1) and is_digit(s2) and (r1 in ?a..?x or r1 in ?A..?X) and
+              (r2 in ?a..?x or r2 in ?A..?X) do
     build_grid_beacon(<<f1, f2, s1, s2, r1, r2>>, grid_position(f1, f2, s1, s2, r1, r2), rest)
   end
 
@@ -1722,10 +1731,16 @@ defmodule Aprs do
   # 2.5 minutes of latitude.
   @spec grid_position(byte(), byte(), byte(), byte(), byte(), byte()) :: {float(), float()}
   defp grid_position(f1, f2, s1, s2, r1, r2) do
-    lon = (f1 - ?A) * 20 + (s1 - ?0) * 2 - 180 + (r1 - ?a) * (2 / 24) + 1 / 24
-    lat = (f2 - ?A) * 10 + (s2 - ?0) - 90 + (r2 - ?a) * (1 / 24) + 1 / 48
+    lon = (f1 - ?A) * 20 + (s1 - ?0) * 2 - 180 + subsquare_index(r1) * (2 / 24) + 1 / 24
+    lat = (f2 - ?A) * 10 + (s2 - ?0) - 90 + subsquare_index(r2) * (1 / 24) + 1 / 48
     {lat / 1, lon / 1}
   end
+
+  # The APRS spec writes the subsquare in capitals (`IO91SX`); the usual
+  # convention is lowercase. Both name the same subsquare.
+  @spec subsquare_index(byte()) :: non_neg_integer()
+  defp subsquare_index(letter) when letter in ?A..?X, do: letter - ?A
+  defp subsquare_index(letter), do: letter - ?a
 
   ## Third party traffic
 

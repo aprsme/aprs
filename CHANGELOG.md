@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+Decoded values that disagreed with the APRS protocol reference. The decoder stays
+loose: no packet that parsed before is now rejected, and every change below
+corrects a value or decodes something that was previously ignored.
+
+- PHG power is the digit squared (0, 1, 4, 9, 16, 25, 36, 49, 64, 81 W). The old
+  table was shifted by one, so `PHG5132` decoded as 36 W instead of 25 W, and
+  codes 8 and 9 both gave 81 W.
+- PHG height accepts codes above 9 (`:` is 10240 ft, `;` is 20480 ft, up to `~`),
+  in `Aprs.PHGHelpers.parse_phg_height/1` and in `Aprs.PHG.parse/1`.
+- Status report ERP (`^B7`) is `(code - "0")^2 * 10` watts, so `^B7` is 490 W
+  (was 640 W). The codes `:` to `@` (1000 to 2560 W) now decode, `A` is 2890 W
+  (was 1210 W), and `^B0` is 0 W (was 10 W).
+- Telemetry `T#MIC199,...` splits the `MIC` marker from the first analog value:
+  sequence `"MIC"` and five values (was sequence `"MIC199"` and four values).
+- Telemetry digital bits can be followed by a comment, glued on, after a space or
+  after a comma. It is returned as `:comment`.
+- Base-91 telemetry lists digital bit B1 first, as the `T#` form does, so decimal
+  1 is `"10000000"` (was `"00000001"`). `:mbits` follows.
+- `EQNS` coefficients written without a leading zero (`.53`, `-.5`) decode as
+  numbers instead of staying strings.
+- `PARM`, `UNIT` and `EQNS` fields keep their position when one is empty, so
+  `PARM.Battery,Btemp,,Pres` puts `Pres` in channel A4 (was A3). An empty
+  coefficient is `nil`. Empty fields at the end are still dropped.
+- The `BITS` project title is one string, so commas inside it survive
+  (`project_names: ["Big Balloon, Part 2"]`).
+- Weather fields written as spaces (`c   s   g   t   P012`) are skipped like
+  fields written as dots, so the fields after them are no longer lost.
+- Compressed positions decode the overlay letters `a` to `j` as `0` to `9` in
+  `:symbol_table_id`.
+- Position ambiguity 4 has a resolution of 111120 m (60 nautical miles), was 185200 m.
+- Mic-E destination bits that mix standard and custom message letters give
+  `message_type: :unknown`.
+- `{MM}` with no reply-ack pending is a message id, and `ackMM}` is an
+  acknowledgement.
+- A KISS data frame for any TNC port (command byte `0x10`, `0x20`, ...) and
+  repeated leading `C0` bytes are accepted. Port 12 (`0xC0`) is read as a frame end.
+- Maidenhead beacons accept an uppercase subsquare (`[IO91SX]`).
+- A destination SSID no longer leaks into the device identifier (`APRS-1` is `APRS`).
+
+### Added
+- `Aprs.UtilityHelpers.parse_timestamp/2` reads the eight-digit month-day-hour-minute
+  timestamp of a positionless weather report.
+
 ### Changed
 - `mix aprs.parse_feed --duration` accepts fractional seconds, and a run now
   ends when its duration is up instead of overshooting by however much of an
