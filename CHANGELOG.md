@@ -49,7 +49,7 @@ corrects a value or decodes something that was previously ignored.
 - A KISS data frame for any TNC port (command byte `0x10`, `0x20`, ...) and
   repeated leading `C0` bytes are accepted. Port 12 (`0xC0`) is read as a frame end.
 - Maidenhead beacons accept an uppercase subsquare (`[IO91SX]`).
-- A destination SSID no longer leaks into the device identifier (`APRS-1` is `APRS`).
+- A destination SSID no longer leaks into the device identifier (destination `APRS-1` gives the device "APRS").
 
 ### Added
 - `Aprs.UtilityHelpers.parse_timestamp/2` reads the eight-digit month-day-hour-minute
