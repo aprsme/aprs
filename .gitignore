@@ -54,3 +54,7 @@ parser_differences.log
 
 # Claude Code config
 CLAUDE.md
+
+# muex (mutation testing) artifacts
+/muex-report.json
+/muex-report.html

@@ -116,7 +116,7 @@ defmodule Aprs.NMEAHelpers do
     with :ok <- validate_gga_fix(fix_quality),
          {:ok, latitude} <- parse_nmea_coordinate(lat, lat_dir),
          {:ok, longitude} <- parse_nmea_coordinate(lon, lon_dir),
-         {:ok, altitude_metres} <- parse_optional_float(altitude, "Invalid GGA altitude") do
+         {:ok, altitude_metres} <- parse_altitude(altitude) do
       altitude_feet =
         if is_nil(altitude_metres) do
           nil
@@ -189,21 +189,21 @@ defmodule Aprs.NMEAHelpers do
   end
 
   @spec parse_speed(String.t()) :: {:ok, float() | nil} | {:error, String.t()}
+  defp parse_speed(""), do: {:ok, nil}
+
   defp parse_speed(value) do
-    case parse_optional_float(value, "Invalid speed") do
-      {:ok, nil} -> {:ok, nil}
-      {:ok, speed} when speed >= 0 -> {:ok, speed}
+    case Float.parse(value) do
+      {speed, ""} when speed >= 0 -> {:ok, speed}
       _other -> {:error, "Invalid speed"}
     end
   end
 
   @spec parse_course(String.t()) :: {:ok, pos_integer() | nil} | {:error, String.t()}
-  defp parse_course(value) do
-    case parse_optional_float(value, "Invalid course") do
-      {:ok, nil} ->
-        {:ok, nil}
+  defp parse_course(""), do: {:ok, nil}
 
-      {:ok, course} when course >= 0 and course <= 360 ->
+  defp parse_course(value) do
+    case Float.parse(value) do
+      {course, ""} when course >= 0 and course <= 360 ->
         degrees = trunc(course)
         {:ok, if(degrees == 0, do: 360, else: degrees)}
 
@@ -212,14 +212,13 @@ defmodule Aprs.NMEAHelpers do
     end
   end
 
-  @spec parse_optional_float(String.t(), String.t()) ::
-          {:ok, float() | nil} | {:error, String.t()}
-  defp parse_optional_float("", _error), do: {:ok, nil}
+  @spec parse_altitude(String.t()) :: {:ok, float() | nil} | {:error, String.t()}
+  defp parse_altitude(""), do: {:ok, nil}
 
-  defp parse_optional_float(value, error) do
+  defp parse_altitude(value) do
     case Float.parse(value) do
-      {number, ""} -> {:ok, number}
-      _other -> {:error, error}
+      {altitude, ""} -> {:ok, altitude}
+      _other -> {:error, "Invalid GGA altitude"}
     end
   end
 
@@ -264,8 +263,6 @@ defmodule Aprs.NMEAHelpers do
   end
 
   @spec decode_signed_field(binary()) :: integer() | nil
-  defp decode_signed_field("----"), do: nil
-
   defp decode_signed_field(field) do
     case Integer.parse(field, 16) do
       {value, ""} when value >= 0x8000 -> value - 0x10000
@@ -277,7 +274,7 @@ defmodule Aprs.NMEAHelpers do
   @spec decode_wind_direction(binary()) :: float() | nil
   defp decode_wind_direction(field) do
     case decode_signed_field(field) do
-      value when is_integer(value) and value >= 0 and value <= 255 ->
+      value when value in 0..255 ->
         value * 360.0 / 256.0
 
       _other ->
@@ -299,11 +296,11 @@ defmodule Aprs.NMEAHelpers do
   defp scale_non_negative(_value, _scale), do: nil
 
   @spec convert_humidity(integer() | nil) :: float() | nil
-  defp convert_humidity(value) when is_integer(value) and value >= 0 and value <= 1000, do: value * 0.1
+  defp convert_humidity(value) when value in 0..1000, do: value * 0.1
   defp convert_humidity(_value), do: nil
 
   @spec validate_range(integer() | nil, integer(), integer()) :: integer() | nil
-  defp validate_range(value, minimum, maximum) when is_integer(value) and value >= minimum and value <= maximum, do: value
+  defp validate_range(value, minimum, maximum) when value in minimum..maximum//1, do: value
 
   defp validate_range(_value, _minimum, _maximum), do: nil
 end

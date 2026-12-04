@@ -12,7 +12,6 @@ defmodule Aprs.TelemetryFromComment do
 
   @base91_min 33
   @base91_max 123
-  @minimum_payload_size 4
   @maximum_payload_size 14
 
   @doc """
@@ -75,10 +74,7 @@ defmodule Aprs.TelemetryFromComment do
 
   @spec valid_payload?(String.t()) :: boolean()
   defp valid_payload?(payload) do
-    size = byte_size(payload)
-
-    size >= @minimum_payload_size and size <= @maximum_payload_size and
-      rem(size, 2) == 0 and base91_bytes?(payload)
+    byte_size(payload) in [4, 6, 8, 10, 12, @maximum_payload_size] and base91_bytes?(payload)
   end
 
   @spec base91_bytes?(String.t()) :: boolean()
@@ -90,7 +86,7 @@ defmodule Aprs.TelemetryFromComment do
 
   @spec parse_payload(String.t()) :: map()
   defp parse_payload(payload) do
-    [sequence_pair | value_pairs] = for <<pair::binary-size(2) <- payload>>, do: pair
+    [sequence_pair | value_pairs] = for <<first, second <- payload>>, do: <<first, second>>
 
     if byte_size(payload) == @maximum_payload_size do
       {analog_pairs, [digital_pair]} = Enum.split(value_pairs, 5)

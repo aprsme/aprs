@@ -161,7 +161,7 @@ defmodule Aprs do
          {:ok, digipeaters} <- parse_digi_path(digi_path),
          data_trimmed = strip_trailing_control(data),
          {data_type, data_for_parsing} = resolve_datatype(data_trimmed),
-         :ok <- validate_packet_parts(destination, sender, data_type) do
+         :ok <- validate_packet_parts(destination, data_type) do
       packet_data =
         build_packet_data(
           sender,
@@ -181,9 +181,13 @@ defmodule Aprs do
       {:error, "Parse exception: " <> Exception.message(exception)}
   end
 
-  @spec validate_packet_parts(String.t(), String.t(), atom()) :: :ok | {:error, :invalid_packet}
-  defp validate_packet_parts("", _, :empty), do: {:error, :invalid_packet}
-  defp validate_packet_parts(_, _, _), do: :ok
+  @spec validate_packet_parts(String.t(), atom()) :: :ok | {:error, :invalid_packet}
+  defp validate_packet_parts(destination, data_type) do
+    case {destination, data_type} do
+      {"", :empty} -> {:error, :invalid_packet}
+      _ -> :ok
+    end
+  end
 
   @spec build_packet_data(
           String.t(),
@@ -272,20 +276,19 @@ defmodule Aprs do
   end
 
   @spec extract_data_without_type(String.t()) :: String.t()
-  defp extract_data_without_type(<<_first_char::binary-size(1), rest::binary>>), do: rest
-  defp extract_data_without_type(_), do: ""
+  defp extract_data_without_type(<<_indicator, rest::binary>>), do: rest
 
   @spec extract_ssid([String.t()]) :: String.t()
   defp extract_ssid(callsign_parts), do: List.last(callsign_parts)
 
-  # Messages and items are parsed with their data type indicator in place.
+  # Messages and items are parsed with their data type indicator in place. An
+  # empty information field has no indicator to remove.
   @spec prepare_data_for_parsing(atom(), String.t()) :: String.t()
-  defp prepare_data_for_parsing(:message, data), do: data
-  defp prepare_data_for_parsing(:item, data), do: data
+  defp prepare_data_for_parsing(data_type, data) when data_type in [:empty, :message, :item], do: data
   defp prepare_data_for_parsing(_, data), do: extract_data_without_type(data)
 
   @spec determine_final_data_type(map() | nil, atom()) :: atom()
-  defp determine_final_data_type(%{data_type: type}, _) when is_atom(type), do: type
+  defp determine_final_data_type(%{data_type: type}, _), do: type
   defp determine_final_data_type(_, data_type), do: data_type
 
   # Map of internal data_type atoms to standard type strings
@@ -349,10 +352,10 @@ defmodule Aprs do
   end
 
   @spec used_marker?(String.t()) :: boolean()
-  defp used_marker?(digi), do: :binary.last(digi) == ?*
+  defp used_marker?(digi), do: String.ends_with?(digi, "*")
 
   @spec parse_single_digipeater(String.t(), boolean()) :: map()
-  defp parse_single_digipeater(<<"q", _::binary-size(2)>> = digi, _used) do
+  defp parse_single_digipeater(<<"q", _, _>> = digi, _used) do
     %{call: digi, wasdigied: 0}
   end
 
@@ -365,30 +368,18 @@ defmodule Aprs do
   end
 
   @spec strip_used_markers(String.t()) :: String.t()
-  defp strip_used_markers(<<>>), do: <<>>
-
-  defp strip_used_markers(digi) do
-    head_size = byte_size(digi) - 1
-
-    case digi do
-      <<head::binary-size(^head_size), ?*>> -> strip_used_markers(head)
-      _ -> digi
-    end
-  end
+  defp strip_used_markers(digi), do: String.trim_trailing(digi, "*")
 
   # Map internal field names to reference parser format. Every alias is derived
   # from `data_extended` alone, so the aliases are read off the small map rather
   # than the merged packet.
   @spec map_fields_to_reference_format(map(), map() | nil) :: map()
-  defp map_fields_to_reference_format(packet, nil), do: packet
-
   defp map_fields_to_reference_format(packet, data_extended) do
     packet
     |> map_position_ambiguity(data_extended)
     |> map_dao_data(data_extended)
     |> map_weather_data(data_extended)
     |> map_telemetry_data(data_extended)
-    |> map_format_field(data_extended)
     |> map_symbol_fields(data_extended)
     |> map_messaging(data_extended)
   end
@@ -399,16 +390,10 @@ defmodule Aprs do
 
   @spec merge_data_extended(map(), map() | nil) :: map()
   defp merge_data_extended(base_packet, data_extended) when is_map(data_extended) do
-    merge_extension(base_packet, data_extended)
+    Map.merge(base_packet, data_extended)
   end
 
   defp merge_data_extended(base_packet, _), do: base_packet
-
-  # An APRS data extension is absent from most comments, and merging an empty
-  # map is pure overhead.
-  @spec merge_extension(map(), map()) :: map()
-  defp merge_extension(map, extension) when map_size(extension) == 0, do: map
-  defp merge_extension(map, extension), do: Map.merge(map, extension)
 
   @spec map_position_ambiguity(map(), map()) :: map()
   defp map_position_ambiguity(packet, %{position_ambiguity: ambiguity}) do
@@ -422,30 +407,24 @@ defmodule Aprs do
   defp map_dao_data(packet, _data_extended), do: packet
 
   @spec map_weather_data(map(), map()) :: map()
-  defp map_weather_data(packet, %{weather: weather_data}) when is_map(weather_data) do
+  defp map_weather_data(packet, %{weather: %{} = weather_data}) do
     Map.put(packet, :wx, weather_data)
   end
 
   defp map_weather_data(packet, _data_extended), do: packet
 
   @spec map_telemetry_data(map(), map()) :: map()
-  defp map_telemetry_data(packet, %{telemetry: telemetry_data}) when is_map(telemetry_data) do
-    Map.put(packet, :mbits, telemetry_data[:bits])
-  end
+  defp map_telemetry_data(packet, %{telemetry: %{bits: bits}}), do: Map.put(packet, :mbits, bits)
 
   defp map_telemetry_data(packet, _data_extended), do: packet
 
-  @spec map_format_field(map(), map()) :: map()
-  defp map_format_field(packet, %{format: format}), do: Map.put(packet, :format, format)
-  defp map_format_field(packet, _data_extended), do: packet
-
   # Every parser that reports a symbol reports both halves of it.
   @spec map_symbol_fields(map(), map()) :: map()
-  defp map_symbol_fields(packet, %{symbol_code: code, symbol_table_id: table}) do
-    packet |> maybe_put(:symbolcode, code) |> maybe_put(:symboltable, table)
+  defp map_symbol_fields(packet, data_extended) do
+    packet
+    |> maybe_put(:symbolcode, data_extended[:symbol_code])
+    |> maybe_put(:symboltable, data_extended[:symbol_table_id])
   end
-
-  defp map_symbol_fields(packet, _data_extended), do: packet
 
   @doc """
   Split a packet into `[sender, path, information_field]`.
@@ -488,16 +467,15 @@ defmodule Aprs do
   # in the compressed format it is the spec value for "no course/speed" and
   # "no compression type".
   @spec strip_trailing_control(binary()) :: binary()
-  defp strip_trailing_control(<<>>), do: <<>>
-
-  defp strip_trailing_control(binary) do
-    size = byte_size(binary) - 1
-
-    case binary do
-      <<rest::binary-size(^size), c>> when c in [?\r, ?\n, 0] -> strip_trailing_control(rest)
-      _ -> binary
+  defp strip_trailing_control(binary) when byte_size(binary) > 0 do
+    if :binary.last(binary) in [?\r, ?\n, 0] do
+      strip_trailing_control(binary_part(binary, 0, byte_size(binary) - 1))
+    else
+      binary
     end
   end
+
+  defp strip_trailing_control(binary), do: binary
 
   @doc """
   Split the path into `[destination, digipeater_path]`.
@@ -559,11 +537,11 @@ defmodule Aprs do
 
   # Map of data type indicators to their corresponding atom types. The table is
   # unrolled into `datatype_for/1` clauses below, so the lookup compiles to a
-  # jump table on the indicator byte instead of a map lookup.
+  # jump table on the indicator byte instead of a map lookup. `!` is not listed:
+  # it is the legacy position indicator found at offset 0.
   @datatype_map %{
     ":" => :message,
     ">" => :status,
-    "!" => :position,
     "/" => :timestamped_position,
     "=" => :position_with_message,
     "@" => :timestamped_position_with_message,
@@ -623,7 +601,7 @@ defmodule Aprs do
   # read, which differs from the packet body only for the legacy "`!` within the
   # first 40 bytes" position form.
   @spec resolve_datatype(String.t()) :: {atom(), String.t()}
-  defp resolve_datatype(""), do: {:empty, ""}
+  defp resolve_datatype(<<>> = data), do: {:empty, data}
   defp resolve_datatype(<<"T#", _::binary>> = data), do: {:telemetry, data}
   defp resolve_datatype(<<"#DFS", _::binary>> = data), do: {:df_report, data}
   defp resolve_datatype(<<"#PHG", _::binary>> = data), do: {:phg_data, data}
@@ -679,10 +657,7 @@ defmodule Aprs do
   def parse_data(:weather, _destination, data) do
     weather = Weather.parse_weather_data(data)
 
-    weather
-    |> Map.put(:data_type, :weather)
-    |> Map.put(:weather, weather)
-    |> Map.put(:has_position, false)
+    Map.merge(weather, %{data_type: :weather, weather: weather, has_position: false})
   end
 
   def parse_data(:raw_gps_ultimeter, _destination, data) do
@@ -768,7 +743,7 @@ defmodule Aprs do
       symbol_code: "/",
       position_ambiguity: 0,
       posresolution: UtilityHelpers.nmea_position_resolution(),
-      has_position: is_number(nmea_result[:latitude]) and is_number(nmea_result[:longitude])
+      has_position: has_coordinates?(nmea_result[:latitude], nmea_result[:longitude])
     }
     |> maybe_put(:weather, nmea_result[:weather])
     |> maybe_put(:wx, nmea_result[:weather])
@@ -780,6 +755,9 @@ defmodule Aprs do
   @spec nmea_data_type(atom()) :: atom()
   defp nmea_data_type(:ultimeter), do: :raw_gps_ultimeter
   defp nmea_data_type(_), do: :nmea
+
+  @spec has_coordinates?(term(), term()) :: boolean()
+  defp has_coordinates?(lat, lon), do: is_number(lat) and is_number(lon)
 
   @spec maybe_put(map(), atom(), term()) :: map()
   defp maybe_put(map, _key, nil), do: map
@@ -854,7 +832,7 @@ defmodule Aprs do
   defp classify_message(body) do
     case Telemetry.parse_definition(body) do
       nil -> :message
-      definition -> {:telemetry, Map.delete(definition, :data_type)}
+      definition -> {:telemetry, definition}
     end
   end
 
@@ -927,17 +905,10 @@ defmodule Aprs do
 
   defp handle_position_result(result, data_type), do: Map.put(result, :data_type, data_type)
 
+  # Every result that carries coordinates already reports `has_position`; only
+  # the error results lack it.
   @spec add_has_position(map()) :: map()
-  defp add_has_position(result) do
-    Map.put(result, :has_position, has_valid_coordinates?(result))
-  end
-
-  @spec has_valid_coordinates?(map()) :: boolean()
-  defp has_valid_coordinates?(%{latitude: lat, longitude: lon}) do
-    is_number(lat) and is_number(lon)
-  end
-
-  defp has_valid_coordinates?(_), do: false
+  defp add_has_position(result), do: Map.put_new(result, :has_position, false)
 
   @doc """
   Parse the body of an untimestamped position report (`!` or `=`), compressed
@@ -1045,14 +1016,14 @@ defmodule Aprs do
       compressed?: false,
       position_ambiguity: ambiguity,
       dao: dao,
-      has_position: is_number(lat) and is_number(lon),
+      has_position: has_coordinates?(lat, lon),
       posresolution: UtilityHelpers.position_resolution(ambiguity),
       format: :uncompressed,
       posambiguity: ambiguity,
       messaging: 0,
       wx: nil
     }
-    |> merge_extension(extension)
+    |> Map.merge(extension)
     |> maybe_put(:telemetry, telemetry)
     |> maybe_put(:weather, weather)
     |> maybe_put(:wx, weather)
@@ -1075,7 +1046,7 @@ defmodule Aprs do
       dao: nil,
       course: nil,
       speed: nil,
-      has_position: is_number(lat) and is_number(lon),
+      has_position: has_coordinates?(lat, lon),
       posresolution: UtilityHelpers.position_resolution(ambiguity),
       format: :uncompressed,
       posambiguity: ambiguity,
@@ -1141,7 +1112,7 @@ defmodule Aprs do
       compressed?: true,
       position_ambiguity: 0,
       dao: dao,
-      has_position: is_number(lat) and is_number(lon),
+      has_position: has_coordinates?(lat, lon),
       posresolution: UtilityHelpers.compressed_position_resolution(),
       format: :compressed,
       posambiguity: 0,
@@ -1149,7 +1120,7 @@ defmodule Aprs do
       altitude: altitude,
       phg: phg
     }
-    |> merge_extension(compressed_cs)
+    |> Map.merge(compressed_cs)
     |> maybe_put(:telemetry, telemetry)
     |> maybe_put(:weather, weather)
     |> maybe_put(:wx, weather)
@@ -1242,8 +1213,9 @@ defmodule Aprs do
 
   defp extract_phg_rate(extension, rest), do: {extension, rest}
 
-  # NRQ quality digit to bearing accuracy in degrees (APRS101 chapter 7).
-  @df_quality %{0 => nil, 1 => 240, 2 => 120, 3 => 64, 4 => 32, 5 => 16, 6 => 8, 7 => 4, 8 => 2, 9 => 1}
+  # NRQ quality digit to bearing accuracy in degrees (APRS101 chapter 7). Digit 0
+  # means no information and is absent from the table.
+  @df_quality %{1 => 240, 2 => 120, 3 => 64, 4 => 32, 5 => 16, 6 => 8, 7 => 4, 8 => 2, 9 => 1}
 
   # CSE/SPD/BRG/NRQ: a course/speed pair followed by a DF bearing and NRQ.
   @spec extract_df_report(map(), binary()) :: {map(), binary()}
@@ -1271,7 +1243,7 @@ defmodule Aprs do
   defp course_value(_, _, _), do: 0
 
   @spec clamp_course(integer()) :: non_neg_integer()
-  defp clamp_course(c) when c >= 1 and c <= 360, do: c
+  defp clamp_course(c) when c <= 360, do: c
   defp clamp_course(_), do: 0
 
   @spec speed_value(byte(), byte(), byte()) :: float() | nil
@@ -1297,14 +1269,12 @@ defmodule Aprs do
   defp extract_altitude(comment), do: scan_altitude(comment, 0)
 
   @spec scan_altitude(binary(), non_neg_integer()) :: {float() | nil, String.t()}
-  defp scan_altitude(comment, offset) when offset <= byte_size(comment) - 3 do
+  defp scan_altitude(comment, offset) do
     case :binary.match(comment, ["/A=", "/a="], scope: {offset, byte_size(comment) - offset}) do
       {index, 3} -> altitude_at(comment, index)
       :nomatch -> {nil, comment}
     end
   end
-
-  defp scan_altitude(comment, _offset), do: {nil, comment}
 
   @spec altitude_at(binary(), non_neg_integer()) :: {float() | nil, String.t()}
   defp altitude_at(comment, index) do
@@ -1315,13 +1285,17 @@ defmodule Aprs do
         {validate_altitude(digits), altitude_remainder(marker, digits, binary_part(comment, 0, index), tail)}
 
       :error ->
-        scan_altitude(comment, index + 1)
+        scan_altitude(comment, byte_size(comment) - byte_size(value))
     end
   end
 
   @spec altitude_remainder(byte(), String.t(), binary(), binary()) :: String.t()
-  defp altitude_remainder(?a, digits, prefix, tail), do: prefix <> "a=" <> digits <> tail
-  defp altitude_remainder(_uppercase, _digits, prefix, tail), do: prefix <> tail
+  defp altitude_remainder(marker, digits, prefix, tail) do
+    case marker do
+      ?a -> prefix <> "a=" <> digits <> tail
+      _uppercase -> prefix <> tail
+    end
+  end
 
   @spec take_altitude_digits(binary()) :: {:ok, String.t(), binary()} | :error
   defp take_altitude_digits(<<?-, rest::binary>>), do: take_altitude_digits(rest, <<?->>)
@@ -1376,7 +1350,7 @@ defmodule Aprs do
         {<<p, h, g, d>>, String.trim(binary_part(comment, 0, index) <> strip_phg_rate(rest))}
 
       _value ->
-        scan_phg(comment, index + 1)
+        scan_phg(comment, value_start)
     end
   end
 
@@ -1495,7 +1469,7 @@ defmodule Aprs do
   @spec try_compressed_timestamped(binary(), boolean(), binary(), atom()) :: {:ok, map()} | :error
   defp try_compressed_timestamped(position_data, aprs_messaging?, time, data_type) do
     case try_parse_compressed(position_data) do
-      %{latitude: lat, longitude: lon} = result when is_number(lat) and is_number(lon) ->
+      %{has_position: true} = result ->
         unix_timestamp = UtilityHelpers.parse_timestamp(time)
 
         {:ok,
@@ -1639,13 +1613,13 @@ defmodule Aprs do
       dao: dao,
       data_type: data_type,
       format: :uncompressed,
-      has_position: is_number(latitude) and is_number(longitude),
+      has_position: has_coordinates?(latitude, longitude),
       messaging: messaging_flag(aprs_messaging?),
       position_ambiguity: ambiguity,
       posambiguity: ambiguity,
       posresolution: UtilityHelpers.position_resolution(ambiguity)
     }
-    |> merge_extension(extension)
+    |> Map.merge(extension)
     |> maybe_put(:telemetry, telemetry)
     |> maybe_put(:weather, weather)
     |> maybe_put(:wx, weather)
@@ -1678,8 +1652,8 @@ defmodule Aprs do
   end
 
   @spec parse_query(String.t()) :: map()
-  defp parse_query(<<query_type::binary-size(1), query_data::binary>>) do
-    %{query_type: query_type, query_data: query_data, data_type: :query}
+  defp parse_query(<<query_type, query_data::binary>>) do
+    %{query_type: <<query_type>>, query_data: query_data, data_type: :query}
   end
 
   defp parse_query(data) do
@@ -1692,8 +1666,8 @@ defmodule Aprs do
     %{user_id: "{", experimental?: true, user_data: user_data, data_type: :user_defined}
   end
 
-  defp parse_user_defined(<<user_id::binary-size(1), user_data::binary>>) do
-    %{user_id: user_id, experimental?: false, user_data: user_data, data_type: :user_defined}
+  defp parse_user_defined(<<user_id, user_data::binary>>) do
+    %{user_id: <<user_id>>, experimental?: false, user_data: user_data, data_type: :user_defined}
   end
 
   defp parse_user_defined(data) do

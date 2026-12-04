@@ -6,6 +6,8 @@ defmodule Mix.Tasks.Aprs.ParseFileTest do
 
   alias Mix.Tasks.Aprs.ParseFile
 
+  @good "N0CALL-9>APRS,TCPIP*:!4903.50N/07201.75W>Test"
+
   setup do
     dir = Path.join(System.tmp_dir!(), "aprs_parse_file_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
@@ -62,5 +64,68 @@ defmodule Mix.Tasks.Aprs.ParseFileTest do
   test "exits when no input file is given", %{output: output} do
     assert catch_exit(ParseFile.run(["--output", output])) == {:shutdown, 1}
     assert_receive {:mix_shell, :error, ["Error: input file not found: (none given)"]}
+  end
+
+  test "reports the packet and failure counts and the output path", %{input: input, output: output} do
+    File.write!(input, "#{@good}\n#{@good}\ntotally bogus line\n")
+
+    assert ParseFile.run([input, "--output", output]) == :ok
+
+    assert_received {:mix_shell, :info, ["Read 3 packets: 2 parsed, 1 failed\nFailures: " <> ^output]}
+  end
+
+  test "reports zero counts for an empty file", %{input: input, output: output} do
+    File.write!(input, "")
+
+    ParseFile.run([input, "--output", output])
+
+    assert_received {:mix_shell, :info, ["Read 0 packets: 0 parsed, 0 failed\nFailures: " <> ^output]}
+  end
+
+  test "reports every packet as failed when none parse", %{input: input, output: output} do
+    File.write!(input, "bogus one\nbogus two\n")
+
+    ParseFile.run([input, "--output", output])
+
+    assert_received {:mix_shell, :info, ["Read 2 packets: 0 parsed, 2 failed\nFailures: " <> ^output]}
+  end
+
+  test "numbers failures from 1 in the order they occur", %{input: input, output: output} do
+    File.write!(input, "#{@good}\nbogus one\n#{@good}\nbogus two\n")
+
+    ParseFile.run([input, "--output", output])
+
+    assert [first, second] = output |> File.read!() |> String.split("\n", trim: true)
+    assert first =~ ~s("seq":1,)
+    assert first =~ ~s("raw":"bogus one")
+    assert second =~ ~s("seq":2,)
+    assert second =~ ~s("raw":"bogus two")
+  end
+
+  test "writes failures to the path given with -o", %{input: input, output: output} do
+    File.write!(input, "bogus one\n")
+
+    ParseFile.run([input, "-o", output])
+
+    assert output |> File.read!() |> String.contains?(~s("raw":"bogus one"))
+  end
+
+  test "creates the output directory when it does not exist", %{input: input, output: output} do
+    nested = Path.join([Path.dirname(output), "a", "b", "failures.jsonl"])
+    File.write!(input, "bogus one\n")
+
+    ParseFile.run([input, "--output", nested])
+
+    assert File.exists?(nested)
+  end
+
+  test "names the missing input file in the error", %{input: input, output: output} do
+    catch_exit(ParseFile.run([input, "--output", output]))
+
+    assert_received {:mix_shell, :error, ["Error: input file not found: " <> ^input]}
+  end
+
+  test "describes itself in the task list" do
+    assert Mix.Task.shortdoc(ParseFile) == "Parse APRS packets from a file and log the ones that fail"
   end
 end

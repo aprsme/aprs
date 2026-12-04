@@ -137,10 +137,6 @@ defmodule Aprs.WeatherHelpers do
   defp extract_legacy_timestamp(<<>>, original, _offset), do: {nil, original}
 
   @spec remove_binary_part(binary(), non_neg_integer(), pos_integer()) :: binary()
-  defp remove_binary_part(data, 0, length) do
-    binary_part(data, length, byte_size(data) - length)
-  end
-
   defp remove_binary_part(data, offset, length) do
     prefix = binary_part(data, 0, offset)
     suffix_offset = offset + length
@@ -235,7 +231,6 @@ defmodule Aprs.WeatherHelpers do
     {rest, %{weather | wind_speed: three_digits(s1, s2, s3)}}
   end
 
-  defp consume_positionless_speed(<<?s, ?., ?., ?., rest::binary>>, weather), do: {rest, weather}
   defp consume_positionless_speed(data, weather), do: {data, weather}
 
   @spec scan_tokens(binary(), weather_values()) :: {weather_values(), binary()}
@@ -309,18 +304,15 @@ defmodule Aprs.WeatherHelpers do
   defp scan_tokens(<<?s, ?., ?., ?., rest::binary>>, weather), do: scan_tokens(rest, weather)
 
   defp scan_tokens(<<?#, digit, rest::binary>>, weather) when is_digit(digit) do
-    {_counter, rest} = consume_digits(rest, digit - ?0)
-    scan_tokens(rest, weather)
+    scan_tokens(skip_digits(rest), weather)
   end
 
   defp scan_tokens(<<?v, sign, digit, rest::binary>>, weather) when sign in [?+, ?-] and is_digit(digit) do
-    {_voltage, rest} = consume_digits(rest, digit - ?0)
-    scan_tokens(rest, weather)
+    scan_tokens(skip_digits(rest), weather)
   end
 
   defp scan_tokens(<<?v, digit, rest::binary>>, weather) when is_digit(digit) do
-    {_voltage, rest} = consume_digits(rest, digit - ?0)
-    scan_tokens(rest, weather)
+    scan_tokens(skip_digits(rest), weather)
   end
 
   defp scan_tokens(data, weather), do: {weather, data}
@@ -332,6 +324,10 @@ defmodule Aprs.WeatherHelpers do
 
   defp consume_digits(rest, value), do: {value, rest}
 
+  @spec skip_digits(binary()) :: binary()
+  defp skip_digits(<<digit, rest::binary>>) when is_digit(digit), do: skip_digits(rest)
+  defp skip_digits(rest), do: rest
+
   @spec weather_value(binary(), atom()) :: weather_value()
   defp weather_value(data, key) do
     {weather, _remainder} = scan_weather_data(data)
@@ -340,7 +336,6 @@ defmodule Aprs.WeatherHelpers do
 
   @spec normalize_wind_direction(non_neg_integer()) :: non_neg_integer()
   defp normalize_wind_direction(direction) when direction < 360, do: direction
-  defp normalize_wind_direction(360), do: 0
   defp normalize_wind_direction(_direction), do: 0
 
   @spec validate_temperature(integer()) :: integer() | nil

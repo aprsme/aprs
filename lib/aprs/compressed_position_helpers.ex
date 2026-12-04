@@ -52,12 +52,13 @@ defmodule Aprs.CompressedPositionHelpers do
 
   def convert_compressed_lon(_), do: {:error, "Invalid compressed longitude"}
 
+  # Base-91 values are never negative, so latitude cannot exceed 90 and longitude cannot fall below -180.
   @spec validate_latitude(float()) :: {:ok, float()} | {:error, String.t()}
-  defp validate_latitude(latitude) when latitude >= -90 and latitude <= 90, do: {:ok, latitude}
+  defp validate_latitude(latitude) when latitude >= -90, do: {:ok, latitude}
   defp validate_latitude(_latitude), do: {:error, "Invalid compressed latitude - out of range"}
 
   @spec validate_longitude(float()) :: {:ok, float()} | {:error, String.t()}
-  defp validate_longitude(longitude) when longitude >= -180 and longitude <= 180, do: {:ok, longitude}
+  defp validate_longitude(longitude) when longitude <= 180, do: {:ok, longitude}
   defp validate_longitude(_longitude), do: {:error, "Invalid compressed longitude - out of range"}
 
   @spec invalid_compressed_latitude(boolean()) :: {:error, String.t()}
@@ -105,8 +106,7 @@ defmodule Aprs.CompressedPositionHelpers do
   def parse_compression_type(""), do: decode_compression_type(0)
 
   @spec calculate_type_value(integer()) :: non_neg_integer()
-  defp calculate_type_value(char) when char < 33, do: 0
-  defp calculate_type_value(char), do: char - 33
+  defp calculate_type_value(char), do: max(char - 33, 0)
 
   @spec decode_compression_type(non_neg_integer()) :: map()
   defp decode_compression_type(type_value) do
@@ -139,7 +139,7 @@ defmodule Aprs.CompressedPositionHelpers do
   Decodes a compressed cs pair that has no compression type byte to go with it.
   """
   @spec convert_compressed_cs(binary()) :: map()
-  def convert_compressed_cs(cs), do: convert_compressed_cs(cs, " ")
+  def convert_compressed_cs(cs), do: convert_compressed_cs(cs, "")
 
   @doc """
   Decodes a compressed cs pair.

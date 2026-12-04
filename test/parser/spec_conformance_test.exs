@@ -194,11 +194,11 @@ defmodule Aprs.SpecConformanceTest do
 
   describe "objects, items and third party traffic" do
     test "an object timestamp ending in h is hours, minutes and seconds" do
-      parsed = parse!("N0CALL>APRS:;LEADER   *120000h4903.50N/07201.75W>")
-      today = Date.utc_today()
-      {:ok, noon} = DateTime.new(today, ~T[12:00:00])
+      parsed = parse!("N0CALL>APRS:;LEADER   *000000h4903.50N/07201.75W>")
+      # Midnight has always passed, so it resolves to today at any hour of the day.
+      {:ok, midnight} = DateTime.new(Date.utc_today(), ~T[00:00:00])
 
-      assert parsed.timestamp == DateTime.to_unix(noon)
+      assert parsed.timestamp == DateTime.to_unix(midnight)
     end
 
     test "a compressed object on the alternate symbol table keeps its position" do

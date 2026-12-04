@@ -22,12 +22,8 @@ defmodule Aprs.PositionComment do
   applied to `:latitude` and `:longitude`.
   """
   @spec parse(map()) :: map()
-  def parse(%{comment: comment, symbol_code: symbol_code} = position) when is_binary(comment) do
-    run(position, comment, symbol_code)
-  end
-
   def parse(%{comment: comment} = position) when is_binary(comment) do
-    run(position, comment, nil)
+    run(position, comment, Map.get(position, :symbol_code))
   end
 
   def parse(position), do: position
@@ -80,7 +76,7 @@ defmodule Aprs.PositionComment do
 
     if course <= 360 do
       normalized_course = if course == 0, do: 360, else: course
-      {normalized_course, decimal_value(s1, s2, s3) * 1.0, rest}
+      {normalized_course, decimal_value(s1, s2, s3) / 1, rest}
     else
       {nil, nil, <<c1, c2, c3, ?/, s1, s2, s3, rest::binary>>}
     end
@@ -92,35 +88,28 @@ defmodule Aprs.PositionComment do
   defp decimal_value(d1, d2, d3), do: (d1 - ?0) * 100 + (d2 - ?0) * 10 + d3 - ?0
 
   @spec extract_altitude(String.t()) :: {float() | nil, String.t(), boolean()}
-  defp extract_altitude(comment), do: scan_altitude(comment, 0)
-
-  @spec scan_altitude(String.t(), non_neg_integer()) :: {float() | nil, String.t(), boolean()}
-  defp scan_altitude(comment, offset) when offset <= byte_size(comment) - 3 do
-    scope = {offset, byte_size(comment) - offset}
-
-    case :binary.match(comment, "/A=", scope: scope) do
-      {index, 3} ->
-        value_start = index + 3
-        value_data = binary_part(comment, value_start, byte_size(comment) - value_start)
-        altitude_at(comment, index, parse_altitude_value(value_data))
-
-      :nomatch ->
-        {nil, comment, false}
-    end
+  defp extract_altitude(comment) do
+    comment
+    |> :binary.matches("/A=")
+    |> Enum.find_value({nil, comment, false}, fn {index, _length} -> altitude_at(comment, index) end)
   end
-
-  defp scan_altitude(comment, _offset), do: {nil, comment, false}
 
   # An out-of-range altitude is not an altitude; the text stays in the comment.
-  @spec altitude_at(String.t(), non_neg_integer(), {:ok, float(), String.t()} | :error) ::
-          {float() | nil, String.t(), boolean()}
-  defp altitude_at(comment, index, {:ok, altitude, remainder})
-       when altitude >= @minimum_altitude and altitude <= @maximum_altitude do
-    {altitude, remove_slice(comment, index, remainder), false}
-  end
+  # Returns nil when the marker is not followed by an altitude, so the next
+  # marker is tried.
+  @spec altitude_at(String.t(), non_neg_integer()) :: {float() | nil, String.t(), boolean()} | nil
+  defp altitude_at(comment, index) do
+    case parse_altitude_value(after_marker(comment, index)) do
+      {:ok, altitude, remainder} when altitude >= @minimum_altitude and altitude <= @maximum_altitude ->
+        {altitude, remove_slice(comment, index, remainder), false}
 
-  defp altitude_at(comment, _index, {:ok, _altitude, _remainder}), do: {nil, comment, true}
-  defp altitude_at(comment, index, :error), do: scan_altitude(comment, index + 1)
+      {:ok, _altitude, _remainder} ->
+        {nil, comment, true}
+
+      :error ->
+        nil
+    end
+  end
 
   @spec parse_altitude_value(String.t()) :: {:ok, float(), String.t()} | :error
   defp parse_altitude_value(<<"-", rest::binary>>) do
@@ -137,52 +126,48 @@ defmodule Aprs.PositionComment do
 
   defp parse_altitude_digits(<<digit, _rest::binary>>, _sign, _value, 6) when is_digit(digit), do: :error
 
-  defp parse_altitude_digits(rest, sign, value, count) when count in 5..6 do
-    {:ok, sign * value * 1.0, rest}
+  defp parse_altitude_digits(rest, sign, value, count) when count >= 5 do
+    {:ok, sign * value / 1, rest}
   end
 
   defp parse_altitude_digits(_rest, _sign, _value, _count), do: :error
 
   @spec extract_rng(String.t()) :: {non_neg_integer() | nil, String.t()}
   defp extract_rng(comment) do
-    case extract_four_digits(comment, "RNG", 0) do
+    case extract_four_digits(comment, "RNG") do
       {nil, cleaned} -> {nil, cleaned}
       {digits, cleaned} -> {String.to_integer(digits), cleaned}
     end
   end
 
   @spec extract_phg(String.t()) :: {String.t() | nil, String.t()}
-  defp extract_phg(comment), do: extract_four_digits(comment, "PHG", 0)
+  defp extract_phg(comment), do: extract_four_digits(comment, "PHG")
 
-  @spec extract_four_digits(String.t(), String.t(), non_neg_integer()) :: {String.t() | nil, String.t()}
-  defp extract_four_digits(comment, marker, offset) when offset <= byte_size(comment) - 7 do
-    scope = {offset, byte_size(comment) - offset}
+  @spec extract_four_digits(String.t(), String.t()) :: {String.t() | nil, String.t()}
+  defp extract_four_digits(comment, marker) do
+    comment
+    |> :binary.matches(marker)
+    |> Enum.find_value({nil, comment}, fn {index, _length} -> four_digits_at(comment, index) end)
+  end
 
-    case :binary.match(comment, marker, scope: scope) do
-      {index, 3} ->
-        value_start = index + 3
-        value_data = binary_part(comment, value_start, byte_size(comment) - value_start)
-        four_digits_at(comment, marker, index, value_data)
+  # Returns nil when the marker is not followed by exactly four digits, so the
+  # next marker is tried.
+  @spec four_digits_at(String.t(), non_neg_integer()) :: {String.t(), String.t()} | nil
+  defp four_digits_at(comment, index) do
+    case after_marker(comment, index) do
+      <<d1, d2, d3, d4, rest::binary>> when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) ->
+        if starts_with_digit?(rest), do: nil, else: {<<d1, d2, d3, d4>>, remove_slice(comment, index, rest)}
 
-      :nomatch ->
-        {nil, comment}
+      _value_data ->
+        nil
     end
   end
 
-  defp extract_four_digits(comment, _marker, _offset), do: {nil, comment}
-
-  @spec four_digits_at(String.t(), String.t(), non_neg_integer(), String.t()) :: {String.t() | nil, String.t()}
-  defp four_digits_at(comment, marker, index, <<d1, d2, d3, d4, rest::binary>>)
-       when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) do
-    if starts_with_digit?(rest) do
-      extract_four_digits(comment, marker, index + 1)
-    else
-      {<<d1, d2, d3, d4>>, remove_slice(comment, index, rest)}
-    end
-  end
-
-  defp four_digits_at(comment, marker, index, _value_data) do
-    extract_four_digits(comment, marker, index + 1)
+  # Every marker (`/A=`, `RNG`, `PHG`) is three bytes long.
+  @spec after_marker(String.t(), non_neg_integer()) :: String.t()
+  defp after_marker(comment, index) do
+    value_start = index + 3
+    binary_part(comment, value_start, byte_size(comment) - value_start)
   end
 
   @spec starts_with_digit?(String.t()) :: boolean()

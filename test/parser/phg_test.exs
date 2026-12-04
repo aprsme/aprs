@@ -31,6 +31,42 @@ defmodule Aprs.PHGTest do
       end
     end
 
+    test "returns the PHG digits and the canonical raw string, dropping a leading # and trailing text" do
+      assert PHG.parse("#PHG5132/comment") == %{phg: "5132", data_type: :phg_data, raw_data: "PHG5132"}
+    end
+
+    test "returns the DFS digits and the canonical raw string, dropping a leading # and trailing text" do
+      assert PHG.parse("#DFS2360/comment") == %{dfs: "2360", data_type: :df_report, raw_data: "DFS2360"}
+    end
+
+    for {prefix, key, data_type} <- [{"PHG", :phg, :phg_data}, {"DFS", :dfs, :df_report}],
+        position <- 0..3 do
+      test "#{prefix} accepts 0 and 9 as digit #{position + 1}" do
+        prefix = unquote(prefix)
+
+        for digit <- ["0", "9"] do
+          digits = String.duplicate("5", unquote(position)) <> digit <> String.duplicate("5", 3 - unquote(position))
+
+          assert PHG.parse(prefix <> digits) == %{
+                   unquote(key) => digits,
+                   :data_type => unquote(data_type),
+                   :raw_data => prefix <> digits
+                 }
+        end
+      end
+
+      test "#{prefix} rejects / and : as digit #{position + 1}" do
+        prefix = unquote(prefix)
+
+        for byte <- ["/", ":"] do
+          data =
+            prefix <> String.duplicate("5", unquote(position)) <> byte <> String.duplicate("5", 3 - unquote(position))
+
+          assert PHG.parse(data) == %{data_type: :phg_data, raw_data: data, error: "Invalid PHG/DFS format"}
+        end
+      end
+    end
+
     test "returns error map for non-binary input" do
       result = PHG.parse(nil)
       assert result == %{data_type: :phg_data, error: "Invalid PHG data"}

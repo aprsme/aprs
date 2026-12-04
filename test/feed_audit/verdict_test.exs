@@ -30,6 +30,18 @@ defmodule Aprs.FeedAudit.VerdictTest do
                {:failure, {:payload_error, "not_implemented: NMEA stub"}}
     end
 
+    test "passes a packet whose error code is nil" do
+      packet = %{data_type: :position, data_extended: %{error_code: nil, error_message: "unused"}}
+
+      assert Verdict.classify({:ok, packet}, :all) == :ok
+    end
+
+    test "passes a packet whose error message is nil" do
+      packet = %{data_type: :position, data_extended: %{error: nil}}
+
+      assert Verdict.classify({:ok, packet}, :all) == :ok
+    end
+
     test "reports a packet with no parsed payload" do
       result = Aprs.parse("N0CALL>APRS:\u007Funknown data type")
 

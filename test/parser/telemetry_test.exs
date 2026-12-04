@@ -36,6 +36,29 @@ defmodule Aprs.TelemetryTest do
              }
     end
 
+    test "ignores fields after the digital value" do
+      result = Telemetry.parse("T#123,1,2,3,4,5,10101010,extra,more")
+
+      assert result.telemetry == %{seq: "123", vals: [1.0, 2.0, 3.0, 4.0, 5.0], bits: "10101010"}
+      assert result.mbits == "10101010"
+    end
+
+    test "ignores fields after a sixth value that is not digital" do
+      result = Telemetry.parse("T#123,1,2,3,4,5,6,7")
+
+      assert result.telemetry == %{seq: "123", vals: [1.0, 2.0, 3.0, 4.0, 5.0], bits: nil}
+      refute Map.has_key?(result, :mbits)
+    end
+
+    test "treats a digital value of seven or nine binary digits as no digital value" do
+      for bits <- ["1010101", "101010101"] do
+        result = Telemetry.parse("T#123,1,2,3,4,5," <> bits)
+
+        assert result.telemetry == %{seq: "123", vals: [1.0, 2.0, 3.0, 4.0, 5.0], bits: nil}
+        refute Map.has_key?(result, :mbits)
+      end
+    end
+
     test "parses one to five analog values without padding missing channels" do
       result = Telemetry.parse("T#123,1,2,3")
 
@@ -144,6 +167,39 @@ defmodule Aprs.TelemetryTest do
                data_type: :telemetry_equations,
                equations: [%{a: 0.0, b: 1.0, c: 2.0}],
                raw_data: "0,1,2,0,1"
+             }
+    end
+
+    test "skips empty parameter names" do
+      assert Telemetry.parse_definition("PARM.Battery,,Temp,") == %{
+               data_type: :telemetry_parameters,
+               parameter_names: ["Battery", "Temp"],
+               raw_data: "Battery,,Temp,"
+             }
+    end
+
+    test "skips empty unit labels" do
+      assert Telemetry.parse_definition("UNIT.Volts,,Deg.F,") == %{
+               data_type: :telemetry_units,
+               units: ["Volts", "Deg.F"],
+               raw_data: "Volts,,Deg.F,"
+             }
+    end
+
+    test "skips empty equation coefficients" do
+      assert Telemetry.parse_definition("EQNS.0,1,0,,0,2.5,0") == %{
+               data_type: :telemetry_equations,
+               equations: [%{a: 0.0, b: 1.0, c: 0.0}, %{a: 0.0, b: 2.5, c: 0.0}],
+               raw_data: "0,1,0,,0,2.5,0"
+             }
+    end
+
+    test "skips empty bit definition fields" do
+      assert Telemetry.parse_definition("BITS.11111111,,Project") == %{
+               data_type: :telemetry_bits,
+               bits_sense: ~c"11111111",
+               project_names: ["Project"],
+               raw_data: "11111111,,Project"
              }
     end
 

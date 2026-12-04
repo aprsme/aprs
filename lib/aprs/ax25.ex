@@ -20,15 +20,15 @@ defmodule Aprs.AX25 do
   def parse_callsign(_), do: {:error, "Invalid callsign format"}
 
   # A single hyphen separates the base callsign from the SSID; a callsign with
-  # more than one hyphen is not an AX.25 address, so it is kept verbatim.
+  # more than one hyphen is not an AX.25 address, so it is kept verbatim. A
+  # trailing hyphen leaves an empty SSID, which is returned as is.
   @spec split_ssid(String.t(), [String.t()]) :: {:ok, {String.t(), String.t()}}
-  defp split_ssid(callsign, [base, ssid]) when byte_size(ssid) > 0 do
+  defp split_ssid(callsign, [base, ssid]) do
     case :binary.match(ssid, "-") do
       :nomatch -> {:ok, {base, ssid}}
       _match -> {:ok, {callsign, "0"}}
     end
   end
 
-  defp split_ssid(_callsign, [base, ssid]), do: {:ok, {base, ssid}}
   defp split_ssid(_callsign, [base]), do: {:ok, {base, "0"}}
 end

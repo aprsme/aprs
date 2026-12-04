@@ -13,5 +13,13 @@ defmodule Aprs.TypesTest do
         assert_in_delta result.longitude, lon, 0.000001
       end
     end
+
+    test "converts integer inputs to floats" do
+      assert Position.from_decimal(10, -20) === %{latitude: 10.0, longitude: -20.0}
+    end
+
+    test "keeps float inputs unchanged" do
+      assert Position.from_decimal(33.5, -97.25) === %{latitude: 33.5, longitude: -97.25}
+    end
   end
 end

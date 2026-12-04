@@ -22,7 +22,11 @@ defmodule Aprs.AX25Test do
     end
 
     test "returns error for non-binary input" do
-      assert {:error, _} = AX25.parse_callsign(123)
+      assert {:error, "Invalid callsign format"} = AX25.parse_callsign(123)
+    end
+
+    test "keeps an empty SSID after a trailing dash" do
+      assert {:ok, {"CALL", ""}} = AX25.parse_callsign("CALL-")
     end
 
     property "parses any ASCII string as callsign or returns error" do

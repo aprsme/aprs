@@ -20,7 +20,10 @@ defmodule Mix.Tasks.Aprs.ParseFeedTest do
   defmodule ScriptedTransport do
     @moduledoc false
 
-    def connect(_address, _port, _options, _timeout), do: {:ok, :scripted_socket}
+    def connect(address, port, options, timeout) do
+      Process.put(:connects, Process.get(:connects, []) ++ [{address, port, options, timeout}])
+      Process.get(:connect_result, {:ok, :scripted_socket})
+    end
 
     def send(_socket, login) do
       Process.put(:login, login)
@@ -32,10 +35,15 @@ defmodule Mix.Tasks.Aprs.ParseFeedTest do
       :ok
     end
 
-    def recv(_socket, _length, timeout) do
+    def recv(_socket, length, timeout) do
+      Process.put(:recv_lengths, [length | Process.get(:recv_lengths, [])])
       Process.put(:recv_timeouts, [timeout | Process.get(:recv_timeouts, [])])
 
       case Process.get(:recvs, []) do
+        [hook | rest] when is_function(hook, 0) ->
+          Process.put(:recvs, rest)
+          hook.()
+
         [result | rest] ->
           Process.put(:recvs, rest)
           result
@@ -272,12 +280,341 @@ defmodule Mix.Tasks.Aprs.ParseFeedTest do
     assert message =~ "dns_failed"
   end
 
+  describe "configuration" do
+    test "describes itself in the task list" do
+      assert Mix.Task.shortdoc(ParseFeed) == "Stream the APRS-IS global feed and log packets that fail to parse"
+    end
+
+    test "defaults to the global feed server, port and a 60 second run", %{output: output} do
+      script(recvs: [])
+      resolve_to([{127, 0, 0, 1}])
+
+      ParseFeed.run(["--callsign", "TESTCALL", "--output", output])
+
+      assert Process.get(:resolved) == {~c"noam.aprs2.net", :inet}
+      assert Process.get(:connects) == [{{127, 0, 0, 1}, 10_152, [:binary, active: false, packet: :raw], 8_000}]
+      assert_received {:mix_shell, :info, ["Connecting to noam.aprs2.net:10152 as TESTCALL (receive-only)..."]}
+      assert_received {:mix_shell, :info, ["Connected to 127.0.0.1:10152"]}
+      assert_received {:mix_shell, :info, ["Parsing feed; will stop after 60s (or a stop signal). Failures: " <> ^output]}
+    end
+
+    test "logs in receive-only with the library version and no filter", %{output: output} do
+      script(recvs: [])
+
+      run_scripted(output, ["--callsign", "TESTCALL"])
+
+      assert Process.get(:login) == "user TESTCALL pass -1 vers aprs-parse-feed #{Aprs.version()}\r\n"
+    end
+
+    test "logs in with the given passcode and filter", %{output: output} do
+      script(recvs: [])
+
+      run_scripted(output, ["--callsign", "TESTCALL", "--passcode", "12345", "--filter", "r/1/2/3"])
+
+      assert Process.get(:login) == "user TESTCALL pass 12345 vers aprs-parse-feed #{Aprs.version()} filter r/1/2/3\r\n"
+    end
+
+    test "accepts the short option names", %{output: output} do
+      script(recvs: [{:ok, good_frames(2)}])
+      resolve_to([{127, 0, 0, 1}])
+
+      ParseFeed.run(["-s", "feed.example", "-p", "14580", "-f", "r/1/2/3", "-d", "30", "-n", "1", "-o", output])
+
+      assert Process.get(:resolved) == {~c"feed.example", :inet}
+      assert [{{127, 0, 0, 1}, 14_580, _options, _timeout}] = Process.get(:connects)
+      assert Process.get(:login) =~ " filter r/1/2/3\r\n"
+
+      assert_received {:mix_shell, :info,
+                       ["Parsing feed; will stop after 30s or 1 packets (or a stop signal). Failures: " <> ^output]}
+
+      assert_summary("packet limit reached", 2, 2, 0, output)
+    end
+
+    test "creates the output directory when it does not exist", %{output: output} do
+      nested = Path.join([Path.dirname(output), "a", "b", "failures.jsonl"])
+      script(recvs: [])
+
+      run_scripted(nested, ["--duration", "10"])
+
+      assert File.exists?(nested)
+    end
+
+    test "reads from the socket with no byte count and a one second wait when there is no deadline", %{output: output} do
+      script(recvs: [])
+
+      run_scripted(output, ["--duration", "0"])
+
+      assert Process.get(:recv_lengths) == [0]
+      assert Process.get(:recv_timeouts) == [1_000]
+    end
+
+    test "waits one second for data while the deadline is further away", %{output: output} do
+      script(recvs: [])
+
+      run_scripted(output, [])
+
+      assert Process.get(:recv_timeouts) == [1_000]
+    end
+
+    test "waits only as long as the run has left when that is under a second", %{output: output} do
+      script(recvs: [{:error, :timeout}])
+
+      run_scripted(output, ["--duration", "0.9"])
+
+      [first | _] = Enum.reverse(Process.get(:recv_timeouts))
+      assert first in 1..900
+    end
+  end
+
+  describe "run description" do
+    for {name, args, expected} <- [
+          {"names the duration", ["--duration", "30"], "30s (or a stop signal)"},
+          {"names a fractional duration", ["--duration", "0.5"], "0.5s (or a stop signal)"},
+          {"names only the packet limit with no duration", ["--duration", "0", "--limit", "5"],
+           "5 packets (or a stop signal)"},
+          {"names only the failure limit with no duration", ["--duration", "0", "--max-failures", "2"],
+           "2 failures (or a stop signal)"},
+          {"joins every limit", ["--duration", "30", "--limit", "5", "--max-failures", "2"],
+           "30s or 5 packets or 2 failures (or a stop signal)"},
+          {"names only the stop signal with no limits", ["--duration", "0"], "a stop signal"}
+        ] do
+      test name, %{output: output} do
+        script(recvs: [])
+
+        run_scripted(output, unquote(args))
+
+        assert_received {:mix_shell, :info, ["Parsing feed; will stop after #{unquote(expected)}. Failures: " <> ^output]}
+      end
+    end
+  end
+
+  describe "connecting" do
+    test "reports every address that failed, in the order tried", %{output: output} do
+      script(connect_result: {:error, :econnrefused})
+      resolve_to([{10, 0, 0, 1}, {10, 0, 0, 2}])
+
+      assert catch_exit(run_scripted(output, [])) == {:shutdown, 1}
+
+      tried = for {address, _port, _options, _timeout} <- Process.get(:connects), do: address_string(address)
+      assert length(tried) == 2
+
+      for address <- tried do
+        assert_received {:mix_shell, :info, ["  " <> ^address <> " unavailable (:econnrefused), trying next address"]}
+      end
+
+      expected = inspect({:all_addresses_failed, Enum.map(tried, &{&1, :econnrefused})})
+      assert_received {:mix_shell, :error, ["Could not connect to 127.0.0.1:10152: " <> ^expected]}
+    end
+
+    test "reports a name that does not resolve", %{output: output} do
+      resolve_to({:error, :nxdomain})
+
+      assert catch_exit(run_scripted(output, [])) == {:shutdown, 1}
+
+      assert_received {:mix_shell, :error, ["Could not connect to 127.0.0.1:10152: {:dns_failed, :nxdomain}"]}
+    end
+
+    test "closes the socket and the output file after a run", %{output: output} do
+      script(recvs: [])
+      resolve_to([{127, 0, 0, 1}])
+
+      run_scripted(output, [])
+
+      assert Process.get(:closed?)
+      assert_output_file_closed()
+    end
+
+    test "closes the output file when no address answers", %{output: output} do
+      script(connect_result: {:error, :econnrefused})
+      resolve_to([{127, 0, 0, 1}])
+
+      catch_exit(run_scripted(output, []))
+
+      assert_output_file_closed()
+    end
+  end
+
+  describe "summary" do
+    test "reports a run the server ended", %{output: output} do
+      script(recvs: [{:ok, good_frames(1) <> @bad_no_path <> "\r\n"}])
+
+      run_scripted(output, ["--duration", "0"])
+
+      assert_summary("connection closed by server", 2, 1, 1, output)
+    end
+
+    test "reports a run ended by the packet limit", %{output: output} do
+      script(recvs: [{:ok, good_frames(1)}, {:ok, good_frames(1)}])
+
+      run_scripted(output, ["--duration", "0", "--limit", "1"])
+
+      assert_summary("packet limit reached", 1, 1, 0, output)
+    end
+
+    test "reports a run ended by the failure limit", %{output: output} do
+      script(recvs: [{:ok, @bad_no_path <> "\r\n"}, {:ok, @bad_no_path <> "\r\n"}])
+
+      run_scripted(output, ["--duration", "0", "--max-failures", "1"])
+
+      assert_summary("failure limit reached", 1, 0, 1, output)
+    end
+
+    test "reports a run ended by a stop signal", %{output: output} do
+      script(recvs: [])
+
+      send(self(), :parse_feed_stop)
+      run_scripted(output, ["--duration", "0"])
+
+      assert_summary("stop signal received", 0, 0, 0, output)
+    end
+
+    test "reports a run ended by a socket error", %{output: output} do
+      script(recvs: [{:error, :einval}])
+
+      run_scripted(output, ["--duration", "10"])
+
+      assert_summary("socket error: :einval", 0, 0, 0, output)
+    end
+
+    test "reports a run ended by the duration", %{output: output} do
+      {port, _login} = start_fake_aprs_is([], close_after_send: false)
+
+      run_socket(port, output, ["--duration", "0.05", "--progress", "0"])
+
+      assert_summary("duration elapsed", 0, 0, 0, output)
+    end
+  end
+
+  describe "progress" do
+    test "reports at 2000 packets by default", %{output: output} do
+      script(recvs: [{:ok, good_frames(1_999)}, {:ok, good_frames(1)}])
+
+      run_scripted(output, ["--duration", "0"])
+
+      refute_received {:mix_shell, :info, ["  1999 packets, 0 failures"]}
+      assert_received {:mix_shell, :info, ["  2000 packets, 0 failures"]}
+    end
+
+    test "reports again each interval with the failures so far", %{output: output} do
+      frames = [good_frames(1), @bad_no_path <> "\r\n", good_frames(1), good_frames(1), good_frames(1)]
+      script(recvs: Enum.map(frames, &{:ok, &1}))
+
+      run_scripted(output, ["--duration", "0", "--progress", "2"])
+
+      assert_received {:mix_shell, :info, ["  2 packets, 1 failures"]}
+      assert_received {:mix_shell, :info, ["  4 packets, 1 failures"]}
+      refute_received {:mix_shell, :info, ["  1 packets" <> _]}
+      refute_received {:mix_shell, :info, ["  3 packets" <> _]}
+      refute_received {:mix_shell, :info, ["  5 packets" <> _]}
+    end
+
+    test "reports nothing when the interval is 0", %{output: output} do
+      script(recvs: [{:ok, good_frames(3)}])
+
+      run_scripted(output, ["--duration", "0", "--progress", "0"])
+
+      refute_received {:mix_shell, :info, ["  " <> _]}
+    end
+  end
+
+  describe "frame limit" do
+    test "keeps an unterminated frame of exactly 1024 bytes waiting for its newline", %{output: output} do
+      script(recvs: [{:ok, String.duplicate("x", 1_024)}, {:ok, "\n"}])
+
+      run_scripted(output, ["--duration", "0", "--progress", "0"])
+
+      assert [failure] = read_failures(output)
+      assert failure =~ ~s("error":"invalid_packet")
+    end
+
+    test "logs an unterminated frame of 1025 bytes as over the limit", %{output: output} do
+      script(recvs: [{:ok, String.duplicate("x", 1_025)}])
+
+      run_scripted(output, ["--duration", "0", "--progress", "0"])
+
+      assert [failure] = read_failures(output)
+      assert failure =~ ~s("error":"frame_exceeds_max_length")
+    end
+  end
+
+  describe "server comments" do
+    test "echoes the first two and no later ones", %{output: output} do
+      comments = for n <- 1..5, do: "# comment #{n}\r\n"
+      script(recvs: [{:ok, Enum.join(comments)}])
+
+      run_scripted(output, ["--duration", "0", "--progress", "0"])
+
+      assert_received {:mix_shell, :info, ["APRS-IS: # comment 1"]}
+      assert_received {:mix_shell, :info, ["APRS-IS: # comment 2"]}
+
+      for n <- 3..5 do
+        refute_received {:mix_shell, :info, ["APRS-IS: # comment " <> ^n]}
+      end
+    end
+  end
+
+  describe "stop signals" do
+    test "a limit counts every packet received, parsed or not", %{output: output} do
+      script(recvs: [{:ok, good_frames(1) <> @bad_no_path <> "\r\n"}, {:ok, good_frames(1)}])
+
+      run_scripted(output, ["--duration", "0", "--limit", "2"])
+
+      assert_summary("packet limit reached", 2, 1, 1, output)
+    end
+
+    test "a run below its limits keeps reading", %{output: output} do
+      script(recvs: [{:ok, good_frames(1)}, {:ok, good_frames(1)}, {:ok, good_frames(1)}])
+
+      run_scripted(output, ["--duration", "0", "--limit", "5", "--max-failures", "5"])
+
+      assert_summary("connection closed by server", 3, 3, 0, output)
+    end
+  end
+
   defp run_socket(port, output, args) do
     ParseFeed.run(["--server", "127.0.0.1", "--port", Integer.to_string(port), "--output", output] ++ args)
   end
 
   defp run_scripted(output, args) do
     ParseFeed.run(["--server", "127.0.0.1", "--output", output] ++ args)
+  end
+
+  defp good_frames(count), do: String.duplicate(@good <> "\r\n", count)
+
+  # Resolves every server name to `addresses`, or fails with the given error,
+  # and remembers the name asked for and the process that serves the output file the run opened (it monitors its owner).
+  defp resolve_to(addresses) do
+    {:monitored_by, before} = Process.info(self(), :monitored_by)
+
+    Process.put(:aprs_feed_resolver, fn name, family ->
+      {:monitored_by, now} = Process.info(self(), :monitored_by)
+      Process.put(:resolved, {name, family})
+      Process.put(:file_pids, now -- before)
+
+      case addresses do
+        {:error, _reason} = error -> error
+        addresses -> {:ok, addresses}
+      end
+    end)
+  end
+
+  defp address_string(address), do: address |> :inet.ntoa() |> List.to_string()
+
+  defp assert_output_file_closed do
+    pids = Process.get(:file_pids)
+    assert [_ | _] = pids
+
+    for pid <- pids do
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    end
+  end
+
+  defp assert_summary(label, received, parsed, failed, output) do
+    expected =
+      "\nStopped: #{label}\nReceived #{received} packets: #{parsed} parsed, #{failed} failed\nFailures: #{output}"
+
+    assert_received {:mix_shell, :info, [^expected]}
   end
 
   # The transport and its script live in this process, so a concurrent test
@@ -346,6 +683,108 @@ defmodule Mix.Tasks.Aprs.ParseFeedTest do
     case :gen_tcp.recv(socket, 0, 5_000) do
       {:ok, login} -> login
       {:error, reason} -> {:error, reason}
+    end
+  end
+end
+
+defmodule Mix.Tasks.Aprs.ParseFeedEnvironmentTest do
+  # Not async: these tests read or change process-global state (environment
+  # variables, the working directory, signal handlers and the set of Mix tasks
+  # already run) that concurrent tests share.
+  use ExUnit.Case, async: false
+
+  alias Mix.Tasks.Aprs.ParseFeed
+  alias Mix.Tasks.Aprs.ParseFeedTest.ScriptedTransport
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "aprs_parse_feed_env_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    callsign = System.get_env("APRS_CALLSIGN")
+
+    on_exit(fn ->
+      if callsign, do: System.put_env("APRS_CALLSIGN", callsign), else: System.delete_env("APRS_CALLSIGN")
+    end)
+
+    Mix.shell(Mix.Shell.Process)
+    Process.put(:aprs_feed_transport, ScriptedTransport)
+    Process.put(:recvs, [])
+
+    %{dir: dir, output: Path.join(dir, "failures.jsonl")}
+  end
+
+  test "logs in as N0CALL when no callsign is given or set", %{output: output} do
+    System.delete_env("APRS_CALLSIGN")
+
+    ParseFeed.run(["--server", "127.0.0.1", "--output", output])
+
+    assert Process.get(:login) == "user N0CALL pass -1 vers aprs-parse-feed #{Aprs.version()}\r\n"
+    assert_received {:mix_shell, :info, ["Connecting to 127.0.0.1:10152 as N0CALL (receive-only)..."]}
+  end
+
+  test "logs in as the callsign in APRS_CALLSIGN", %{output: output} do
+    System.put_env("APRS_CALLSIGN", "ENVCALL")
+
+    ParseFeed.run(["--server", "127.0.0.1", "--output", output])
+
+    assert Process.get(:login) =~ "user ENVCALL pass -1 "
+  end
+
+  test "prefers --callsign over APRS_CALLSIGN", %{output: output} do
+    System.put_env("APRS_CALLSIGN", "ENVCALL")
+
+    ParseFeed.run(["--server", "127.0.0.1", "--callsign", "OPTCALL", "--output", output])
+
+    assert Process.get(:login) =~ "user OPTCALL pass -1 "
+  end
+
+  test "writes failures to tmp/aprs_parse_failures.jsonl when no output is given", %{dir: dir} do
+    original = File.cwd!()
+    on_exit(fn -> File.cd!(original) end)
+    File.cd!(dir)
+    Process.put(:recvs, [{:ok, "totally bogus line\n"}])
+
+    ParseFeed.run(["--server", "127.0.0.1", "--duration", "0", "--progress", "0"])
+
+    assert_received {:mix_shell, :info,
+                     ["Parsing feed; will stop after a stop signal. Failures: tmp/aprs_parse_failures.jsonl"]}
+
+    assert File.read!(Path.join(dir, "tmp/aprs_parse_failures.jsonl")) =~ ~s("raw":"totally bogus line")
+  end
+
+  test "compiles the project before connecting", %{output: output} do
+    Mix.Task.reenable("compile")
+
+    ParseFeed.run(["--server", "127.0.0.1", "--output", output])
+
+    assert Mix.Task.run("compile") == :noop
+  end
+
+  test "traps SIGTERM and SIGQUIT for the run, stops on either, and releases them afterwards", %{output: output} do
+    before = signal_handlers()
+
+    Process.put(:recvs, [
+      fn ->
+        trapped = signal_handlers() -- before
+        Process.put(:trapped, trapped)
+        for {:sigterm, _id, handler} <- trapped, do: handler.()
+        {:error, :timeout}
+      end
+    ])
+
+    ParseFeed.run(["--server", "127.0.0.1", "--duration", "0", "--progress", "0", "--output", output])
+
+    assert :trapped |> Process.get() |> Enum.map(&elem(&1, 0)) |> Enum.sort() == [:sigquit, :sigterm]
+    assert_received {:mix_shell, :info, ["\nStopped: stop signal received" <> _]}
+    assert signal_handlers() == before
+  end
+
+  # Each trapped signal is a handler of the runtime's signal server, whose
+  # state holds the function that runs when the signal arrives.
+  defp signal_handlers do
+    for {System.SignalHandler, {_signal, id}, {signal, handler}} <- :sys.get_state(:erl_signal_server) do
+      {signal, id, handler}
     end
   end
 end

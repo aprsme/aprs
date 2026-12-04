@@ -41,6 +41,11 @@ defmodule Aprs.GuardsTest do
       refute Helper.digit?(?/)
     end
 
+    test "rejects the bytes on either side of the digit range" do
+      refute Helper.digit?(?/)
+      refute Helper.digit?(?:)
+    end
+
     property "true iff byte is in ?0..?9" do
       check all(b <- StreamData.integer(0..255)) do
         assert Helper.digit?(b) == (b >= ?0 and b <= ?9)
@@ -59,6 +64,10 @@ defmodule Aprs.GuardsTest do
       refute Helper.minute_tens?(?9)
       refute Helper.minute_tens?(?A)
     end
+
+    test "rejects the byte just below 0" do
+      refute Helper.minute_tens?(?/)
+    end
   end
 
   describe "is_digit_or_space/1" do
@@ -70,6 +79,11 @@ defmodule Aprs.GuardsTest do
     test "rejects letters" do
       refute Helper.digit_or_space?(?A)
       refute Helper.digit_or_space?(?-)
+    end
+
+    test "rejects the bytes on either side of the digit range" do
+      refute Helper.digit_or_space?(?/)
+      refute Helper.digit_or_space?(?:)
     end
   end
 
@@ -102,6 +116,10 @@ defmodule Aprs.GuardsTest do
       refute Helper.alphanumeric?(?/)
     end
 
+    test "rejects the bytes on either side of each letter and digit range" do
+      for b <- [?/, ?:, ?@, ?[, ?`, ?{], do: refute(Helper.alphanumeric?(b))
+    end
+
     property "matches the expected ranges" do
       check all(b <- StreamData.integer(0..255)) do
         expected =
@@ -123,6 +141,10 @@ defmodule Aprs.GuardsTest do
     test "rejects digits and lower case letters past j" do
       for b <- ?0..?9, do: refute(Helper.compressed_table?(b))
       for b <- ?k..?z, do: refute(Helper.compressed_table?(b))
+    end
+
+    test "rejects the bytes on either side of the overlay letter ranges" do
+      for b <- [?@, ?[, ?`, ?k], do: refute(Helper.compressed_table?(b))
     end
 
     property "matches the tables APRS101 allows in a compressed position" do

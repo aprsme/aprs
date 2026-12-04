@@ -150,7 +150,7 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
 
   defp open_output(path) do
     path |> Path.dirname() |> File.mkdir_p!()
-    File.open!(path, [:write, :binary])
+    File.open!(path, [:write])
   end
 
   # aprs2.net names are round-robin pools that routinely contain unreachable
@@ -165,7 +165,7 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
   end
 
   defp resolve(server) do
-    case :inet.getaddrs(String.to_charlist(server), :inet) do
+    case resolver().(String.to_charlist(server), :inet) do
       {:ok, addresses} -> {:ok, Enum.shuffle(addresses)}
       {:error, reason} -> {:error, {:dns_failed, reason}}
     end
@@ -214,14 +214,17 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
   # happens in the calling process, so a process-local lookup reaches it.
   defp transport, do: Process.get(:aprs_feed_transport, :gen_tcp)
 
+  # Name resolution is read the same way, so a test can name the default server
+  # without a DNS lookup.
+  defp resolver, do: Process.get(:aprs_feed_resolver, &:inet.getaddrs/2)
+
   defp format_address(address), do: address |> :inet.ntoa() |> List.to_string()
 
   defp login_string(config) do
     "user #{config.login} pass #{config.passcode} vers aprs-parse-feed #{Aprs.version()}#{filter_clause(config.filter)}\r\n"
   end
 
-  defp filter_clause(nil), do: ""
-  defp filter_clause(filter), do: " filter #{filter}"
+  defp filter_clause(filter), do: if(filter, do: " filter #{filter}", else: "")
 
   defp stream(socket, config, io) do
     signal_ids = trap_stop_signals()
@@ -234,13 +237,14 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
       received: 0,
       failed: 0,
       server_messages: 0,
-      next_progress: config.progress
+      next_progress: config.progress,
+      stop_reason: nil
     }
 
     {state, stop_reason} = loop(socket, state)
     untrap_stop_signals(signal_ids)
 
-    Map.put(state, :stop_reason, stop_reason)
+    %{state | stop_reason: stop_reason}
   end
 
   defp describe_run(config) do
@@ -345,9 +349,7 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
     %{state | server_messages: seen + 1}
   end
 
-  defp classify_line("#" <> _comment, %{server_messages: seen} = state) do
-    %{state | server_messages: seen + 1}
-  end
+  defp classify_line("#" <> _comment, state), do: state
 
   defp classify_line(line, state) do
     case Verdict.classify(Aprs.parse(line), state.config.mode) do
@@ -365,8 +367,8 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
 
   defp report_progress(%{next_progress: next} = state) when next <= 0, do: state
 
-  defp report_progress(%{received: received, next_progress: next} = state) when received >= next do
-    Mix.shell().info("  #{received} packets, #{state.failed} failures")
+  defp report_progress(%{next_progress: next} = state) when state.received >= next do
+    Mix.shell().info("  #{state.received} packets, #{state.failed} failures")
     %{state | next_progress: next + state.config.progress}
   end
 
@@ -397,6 +399,6 @@ defmodule Mix.Tasks.Aprs.ParseFeed do
   end
 
   defp untrap_stop_signals(signal_ids) do
-    Enum.each(signal_ids, fn {signal, id} -> System.untrap_signal(signal, id) end)
+    for {signal, id} <- signal_ids, do: System.untrap_signal(signal, id)
   end
 end

@@ -7,6 +7,7 @@ defmodule Aprs.Position do
 
   @typep minute_digits :: {0..9, 0..9, 0..9, 0..9}
   @typep parsed_minutes :: {minute_digits(), float()}
+  @typep sign :: -1 | 1
 
   @doc false
   @spec parse_aprs_position(String.t(), String.t()) :: %{
@@ -15,13 +16,13 @@ defmodule Aprs.Position do
           ambiguity: non_neg_integer()
         }
   def parse_aprs_position(lat_str, lon_str) do
-    with {:ok, lat_deg, lat_min_bytes, lat_min, lat_dir} <- parse_latitude_components(lat_str),
-         {:ok, lon_deg, lon_min, lon_dir} <- parse_longitude_components(lon_str) do
+    with {:ok, lat_deg, lat_min_bytes, lat_min, lat_sign} <- parse_latitude_components(lat_str),
+         {:ok, lon_deg, lon_min, lon_sign} <- parse_longitude_components(lon_str) do
       ambiguity = count_minute_ambiguity(lat_min_bytes)
-      {lat, lon} = calculate_position_with_ambiguity(lat_deg, lat_min, lat_dir, lon_deg, lon_min, lon_dir, ambiguity)
+      {lat, lon} = calculate_position_with_ambiguity(lat_deg, lat_min, lat_sign, lon_deg, lon_min, lon_sign, ambiguity)
       %{latitude: lat, longitude: lon, ambiguity: ambiguity}
     else
-      _ -> %{latitude: nil, longitude: nil, ambiguity: 0}
+      :error -> %{latitude: nil, longitude: nil, ambiguity: 0}
     end
   end
 
@@ -32,73 +33,75 @@ defmodule Aprs.Position do
   and either case of hemisphere letter is allowed, matching reference parsers.
   """
   @spec valid_latitude_format?(binary()) :: boolean()
-  def valid_latitude_format?(<<d1::8, d2::8, m1::8, m2::8, ?., f1::8, f2::8, dir::8>>)
-      when is_digit(d1) and is_digit(d2) and is_minute_tens(m1) and is_digit_or_space(m2) and is_digit_or_space(f1) and
-             is_digit_or_space(f2) and dir in [?N, ?n, ?S, ?s] do
-    true
-  end
-
-  def valid_latitude_format?(_), do: false
+  def valid_latitude_format?(field), do: match?({:ok, _fields}, latitude_fields(field))
 
   @doc """
   Returns true when a nine-byte field is a syntactically valid APRS longitude.
   """
   @spec valid_longitude_format?(binary()) :: boolean()
-  def valid_longitude_format?(<<d1::8, d2::8, d3::8, m1::8, m2::8, ?., f1::8, f2::8, dir::8>>)
-      when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_minute_tens(m1) and is_digit_or_space(m2) and
-             is_digit_or_space(f1) and is_digit_or_space(f2) and dir in [?E, ?e, ?W, ?w] do
-    true
-  end
+  def valid_longitude_format?(field), do: match?({:ok, _fields}, longitude_fields(field))
 
-  def valid_longitude_format?(_), do: false
-
-  # Parse latitude into degrees, original minute bytes, decoded minutes, and direction.
+  # Split a latitude into its bytes: two degree digits, the four minute bytes and the hemisphere.
   # Accepts spaces in minute digits per APRS position ambiguity spec
   # FAP regex: (\d{2})([0-7 ][0-9 ]\.[0-9 ]{2})([NnSs])
-  @spec parse_latitude_components(binary()) ::
-          {:ok, non_neg_integer(), <<_::40>>, parsed_minutes(), :north | :south} | :error
-  defp parse_latitude_components(<<d1::8, d2::8, m1::8, m2::8, ?., f1::8, f2::8, dir::8>>)
+  @spec latitude_fields(binary()) :: {:ok, {byte(), byte(), byte(), byte(), byte(), byte(), byte()}} | :error
+  defp latitude_fields(<<d1::8, d2::8, m1::8, m2::8, ?., f1::8, f2::8, dir::8>>)
        when is_digit(d1) and is_digit(d2) and is_minute_tens(m1) and is_digit_or_space(m2) and is_digit_or_space(f1) and
               is_digit_or_space(f2) and dir in [?N, ?n, ?S, ?s] do
-    minute_bytes = <<m1, m2, ?., f1, f2>>
-    minute_digits = {space_to_zero(m1), space_to_zero(m2), space_to_zero(f1), space_to_zero(f2)}
-    minutes = minute_value(minute_digits)
-    deg = (d1 - ?0) * 10 + (d2 - ?0)
-
-    if deg + minutes / 60 <= 90 do
-      {:ok, deg, minute_bytes, {minute_digits, minutes}, dir_atom(dir)}
-    else
-      :error
-    end
+    {:ok, {d1, d2, m1, m2, f1, f2, dir}}
   end
 
-  defp parse_latitude_components(_), do: :error
+  defp latitude_fields(_), do: :error
 
-  # Parse longitude into degrees, decoded minutes, and direction.
+  # Split a longitude into its bytes: three degree digits, the four minute bytes and the hemisphere.
   # FAP regex: (\d{3})([0-7 ][0-9 ]\.[0-9 ]{2})([EeWw])
-  @spec parse_longitude_components(binary()) ::
-          {:ok, non_neg_integer(), parsed_minutes(), :east | :west} | :error
-  defp parse_longitude_components(<<d1::8, d2::8, d3::8, m1::8, m2::8, ?., f1::8, f2::8, dir::8>>)
+  @spec longitude_fields(binary()) :: {:ok, {byte(), byte(), byte(), byte(), byte(), byte(), byte(), byte()}} | :error
+  defp longitude_fields(<<d1::8, d2::8, d3::8, m1::8, m2::8, ?., f1::8, f2::8, dir::8>>)
        when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_minute_tens(m1) and is_digit_or_space(m2) and
               is_digit_or_space(f1) and is_digit_or_space(f2) and dir in [?E, ?e, ?W, ?w] do
-    minute_digits = {space_to_zero(m1), space_to_zero(m2), space_to_zero(f1), space_to_zero(f2)}
-    minutes = minute_value(minute_digits)
-    deg = (d1 - ?0) * 100 + (d2 - ?0) * 10 + (d3 - ?0)
+    {:ok, {d1, d2, d3, m1, m2, f1, f2, dir}}
+  end
 
-    if deg + minutes / 60 <= 180 do
-      {:ok, deg, {minute_digits, minutes}, dir_atom(dir)}
-    else
-      :error
+  defp longitude_fields(_), do: :error
+
+  # Parse latitude into degrees, original minute bytes, decoded minutes, and hemisphere sign.
+  @spec parse_latitude_components(binary()) ::
+          {:ok, non_neg_integer(), <<_::40>>, parsed_minutes(), sign()} | :error
+  defp parse_latitude_components(field) do
+    with {:ok, {d1, d2, m1, m2, f1, f2, dir}} <- latitude_fields(field) do
+      minute_digits = {space_to_zero(m1), space_to_zero(m2), space_to_zero(f1), space_to_zero(f2)}
+      minutes = minute_value(minute_digits)
+      deg = (d1 - ?0) * 10 + (d2 - ?0)
+
+      if deg + minutes / 60 <= 90 do
+        {:ok, deg, <<m1, m2, ?., f1, f2>>, {minute_digits, minutes}, hemisphere_sign(dir)}
+      else
+        :error
+      end
     end
   end
 
-  defp parse_longitude_components(_), do: :error
+  # Parse longitude into degrees, decoded minutes, and hemisphere sign.
+  @spec parse_longitude_components(binary()) :: {:ok, non_neg_integer(), parsed_minutes(), sign()} | :error
+  defp parse_longitude_components(field) do
+    with {:ok, {d1, d2, d3, m1, m2, f1, f2, dir}} <- longitude_fields(field) do
+      minute_digits = {space_to_zero(m1), space_to_zero(m2), space_to_zero(f1), space_to_zero(f2)}
+      minutes = minute_value(minute_digits)
+      deg = (d1 - ?0) * 100 + (d2 - ?0) * 10 + (d3 - ?0)
 
-  @spec dir_atom(non_neg_integer()) :: :north | :south | :east | :west
-  defp dir_atom(d) when d in [?N, ?n], do: :north
-  defp dir_atom(d) when d in [?S, ?s], do: :south
-  defp dir_atom(d) when d in [?E, ?e], do: :east
-  defp dir_atom(d) when d in [?W, ?w], do: :west
+      if deg + minutes / 60 <= 180 do
+        {:ok, deg, {minute_digits, minutes}, hemisphere_sign(dir)}
+      else
+        :error
+      end
+    end
+  end
+
+  # South and west are negative; north and east (the only other letters the
+  # field parsers let through) are positive.
+  @spec hemisphere_sign(byte()) :: sign()
+  defp hemisphere_sign(dir) when dir in [?S, ?s, ?W, ?w], do: -1
+  defp hemisphere_sign(_north_or_east), do: 1
 
   # Count the trailing run of spaces across MMFF (the period is excluded).
   # FAP: $tmplat =~ s/\.//; if ($tmplat =~ /^(\d{0,4})( {0,4})$/) { posambiguity = length($2) }
@@ -113,19 +116,15 @@ defmodule Aprs.Position do
   @spec calculate_position_with_ambiguity(
           non_neg_integer(),
           parsed_minutes(),
-          :north | :south,
+          sign(),
           non_neg_integer(),
           parsed_minutes(),
-          :east | :west,
+          sign(),
           0..4
         ) :: {float(), float()}
-  defp calculate_position_with_ambiguity(lat_deg, lat_min, lat_dir, lon_deg, lon_min, lon_dir, ambiguity) do
+  defp calculate_position_with_ambiguity(lat_deg, lat_min, lat_sign, lon_deg, lon_min, lon_sign, ambiguity) do
     {lat_minutes, lon_minutes} = adjusted_minutes(lat_min, lon_min, ambiguity)
-    lat = lat_deg + lat_minutes / 60
-    lon = lon_deg + lon_minutes / 60
-    lat = apply_direction(lat, lat_dir)
-    lon = apply_direction(lon, lon_dir)
-    {lat / 1, lon / 1}
+    {(lat_deg + lat_minutes / 60) * lat_sign, (lon_deg + lon_minutes / 60) * lon_sign}
   end
 
   # FAP's ambiguity-based minute adjustment
@@ -137,9 +136,9 @@ defmodule Aprs.Position do
 
   defp adjusted_minutes({{m1, _m2, _f1, _f2}, _lat_value}, {{lm1, _lm2, _lf1, _lf2}, _lon_value}, 3) do
     # Use first minute digit + "5"
-    lat_m = m1 * 10 + 5
-    lon_m = lm1 * 10 + 5
-    {lat_m * 1.0, lon_m * 1.0}
+    lat_m = m1 * 10 + 5.0
+    lon_m = lm1 * 10 + 5.0
+    {lat_m, lon_m}
   end
 
   defp adjusted_minutes({{m1, m2, _f1, _f2}, _lat_value}, {{lm1, lm2, _lf1, _lf2}, _lon_value}, 2) do
@@ -165,10 +164,5 @@ defmodule Aprs.Position do
 
   @spec space_to_zero(non_neg_integer()) :: non_neg_integer()
   defp space_to_zero(?\s), do: 0
-  defp space_to_zero(d) when d >= ?0 and d <= ?9, do: d - ?0
-
-  @spec apply_direction(float(), :north | :south | :east | :west) :: float()
-  defp apply_direction(val, :south), do: -val
-  defp apply_direction(val, :west), do: -val
-  defp apply_direction(val, _), do: val
+  defp space_to_zero(d), do: d - ?0
 end

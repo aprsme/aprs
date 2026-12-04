@@ -8,7 +8,6 @@ defmodule Aprs.UtilityHelpers do
   @future_tolerance_seconds 60 * 60
   @seconds_per_day 86_400
   @unix_epoch_gregorian_seconds 62_167_219_200
-  @position_resolutions {18.52, 185.2, 1_852.0, 18_520.0, 185_200.0}
 
   @doc """
   Parses an APRS timestamp relative to the supplied UTC clock.
@@ -70,8 +69,7 @@ defmodule Aprs.UtilityHelpers do
 
   @spec build_dhm_timestamp(integer(), 1..12, integer(), integer(), integer(), integer()) ::
           integer() | nil
-  defp build_dhm_timestamp(year, month, now_unix, day, hour, minute)
-       when day >= 1 and day <= 31 and hour >= 0 and hour <= 23 and minute >= 0 and minute <= 59 do
+  defp build_dhm_timestamp(year, month, now_unix, day, hour, minute) when hour <= 23 and minute <= 59 do
     case build_unix_timestamp(year, month, day, hour, minute, 0) do
       timestamp when is_integer(timestamp) and timestamp <= now_unix + @future_tolerance_seconds ->
         timestamp
@@ -87,7 +85,7 @@ defmodule Aprs.UtilityHelpers do
   @spec build_previous_month_timestamp(
           integer(),
           1..12,
-          pos_integer(),
+          non_neg_integer(),
           non_neg_integer(),
           non_neg_integer()
         ) :: integer() | nil
@@ -103,7 +101,7 @@ defmodule Aprs.UtilityHelpers do
   @spec build_hms_timestamp(integer(), 1..12, 1..31, integer(), integer(), integer(), integer()) ::
           integer() | nil
   defp build_hms_timestamp(year, month, day, now_unix, hour, minute, second)
-       when hour >= 0 and hour <= 23 and minute >= 0 and minute <= 59 and second >= 0 and second <= 59 do
+       when hour <= 23 and minute <= 59 and second <= 59 do
     year
     |> build_unix_timestamp(month, day, hour, minute, second)
     |> resolve_hms_timestamp(now_unix)
@@ -121,7 +119,7 @@ defmodule Aprs.UtilityHelpers do
   @spec build_unix_timestamp(
           integer(),
           1..12,
-          pos_integer(),
+          non_neg_integer(),
           non_neg_integer(),
           non_neg_integer(),
           non_neg_integer()
@@ -141,7 +139,7 @@ defmodule Aprs.UtilityHelpers do
   @spec build_unix_timestamp(
           integer(),
           1..12,
-          pos_integer(),
+          non_neg_integer(),
           non_neg_integer(),
           non_neg_integer(),
           non_neg_integer(),
@@ -158,10 +156,10 @@ defmodule Aprs.UtilityHelpers do
   Returns the latitude-derived resolution in metres for an APRS ambiguity level.
   """
   @spec position_resolution(non_neg_integer()) :: float()
-  def position_resolution(ambiguity) when ambiguity in 0..4 do
-    elem(@position_resolutions, ambiguity)
-  end
-
+  def position_resolution(1), do: 185.2
+  def position_resolution(2), do: 1_852.0
+  def position_resolution(3), do: 18_520.0
+  def position_resolution(4), do: 185_200.0
   def position_resolution(_), do: 18.52
 
   @doc """
@@ -180,11 +178,7 @@ defmodule Aprs.UtilityHelpers do
   Counts leading closing braces in a string.
   """
   @spec count_leading_braces(String.t()) :: non_neg_integer()
-  def count_leading_braces(str) when is_binary(str) do
-    count_leading_braces_binary(str, 0)
-  end
-
-  def count_leading_braces(_), do: 0
+  def count_leading_braces(str), do: count_leading_braces_binary(str, 0)
 
   @spec count_leading_braces_binary(binary(), non_neg_integer()) :: non_neg_integer()
   defp count_leading_braces_binary(<<?}, rest::binary>>, count) do
