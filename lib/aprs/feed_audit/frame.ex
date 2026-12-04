@@ -22,9 +22,9 @@ defmodule Aprs.FeedAudit.Frame do
   @spec strip_eol(binary()) :: binary()
   def strip_eol(line), do: line |> strip_last(?\n) |> strip_last(?\r)
 
+  # An empty line gives a body size of -1, which no binary pattern matches, so it
+  # falls through to `_other` unchanged.
   @spec strip_last(binary(), byte()) :: binary()
-  defp strip_last(<<>>, _byte), do: <<>>
-
   defp strip_last(line, byte) do
     body_size = byte_size(line) - 1
 

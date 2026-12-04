@@ -22,7 +22,7 @@ The library has **no runtime dependencies** — it is pure Elixir and relies onl
 - `mix docs` - Generate documentation (README, CHANGELOG and LICENSE ship as extras)
 
 ### Testing
-- `mix test` - Run full test suite (~990 tests, properties and doctests)
+- `mix test` - Run full test suite (~1,540 tests, properties and doctests)
 - `mix test --stale` - Run only tests affected by code changes
 - `mix test.watch` - Continuous testing with file watching (mix_test_watch)
 - `mix test --cover` - Generate test coverage reports
@@ -36,6 +36,14 @@ The library has **no runtime dependencies** — it is pure Elixir and relies onl
   (they are recompiled every run); the tests themselves execute in about 0.1s,
   which `mix test --repeat-until-failure N` shows on its later iterations.
   `mix test --stale` is the fast loop while editing.
+
+### Mutation testing
+- `mix muex --files lib/aprs/ax25.ex` - mutate one file and run the tests that cover it. Always pass `--files`: a full `mix muex --no-filter --no-optimize` run took 3h20m (16,553 mutants) because `lib/aprs.ex` alone has about 4,100 and muex tests one mutant per file at a time.
+- Useful flags: `--coverage-guided` (run only the tests that execute the mutated line), `--since main` (only lines changed since `main`), `--format json --output muex-report.json`.
+- The `muex` alias in `mix.exs` removes GNU coreutils from `PATH` on macOS before muex runs. muex copies its sandboxes with `cp -Rc`, which only BSD `cp` accepts, and the nix `elixir` wrapper puts GNU `cp` first.
+- A survivor means no test fails when that line is changed. Kill it with an exact assertion (full map equality, exact error strings, bytes on both sides of every range boundary). If no input can tell the mutant from the original, simplify the code until the mutant is gone.
+- Survivors that remain are provably equivalent: swapped keys in a map literal, swapped `nil, nil` in a tuple, swapped unused parameter names, `Map.put` against `Map.put_new` where the key can never exist, and comparisons of two adjacent millisecond clock reads.
+- Files named `*_mutation_test.exs` hold tests added to kill mutants. They are ordinary tests: name them by behavior.
 
 ### Code Quality
 - `mix format` - Format code according to `.formatter.exs` (uses the Styler plugin, so formatting also rewrites style)
@@ -100,9 +108,13 @@ Message parsing lives in `Aprs.parse_data/3` in the main module (there is no sep
 - Comprehensive coverage across all packet types and edge cases, including invalid encoding and malformed packets
 - Every test file runs `async: true`. A file that has to be `async: false` names
   the reason in a comment at its `use ExUnit.Case` line; without that, nobody
-  can tell a required constraint from an accident. Nothing in the suite mutates
-  process-global state: the feed task reads its socket transport from the
-  process dictionary (`:aprs_feed_transport`), so a test scripts a session
+  can tell a required constraint from an accident. Only two modules mutate
+  process-global state (`Mix.Tasks.Aprs.ParseFeedEnvironmentTest` and
+  `Mix.Tasks.Aprs.ParseFileEnvironmentTest`, which set `APRS_CALLSIGN`, change
+  the working directory and install signal handlers); ExUnit runs them after
+  every async module. Everything else injects: the feed task reads its socket
+  transport and its host resolver from the process dictionary
+  (`:aprs_feed_transport`, `:aprs_feed_resolver`), so a test scripts a session
   without an `Application.put_env` a concurrent test could see
 - Randomness in a property comes from generator clauses, never from `:rand` or
   `Enum.random` in the body of a `check all`. ExUnit does seed `:rand` per test

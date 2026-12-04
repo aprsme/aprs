@@ -57,6 +57,27 @@ defmodule Aprs.UtilityHelpersTest do
       assert UtilityHelpers.parse_timestamp("010030z", now) ==
                DateTime.to_unix(~U[2026-09-01 00:30:00Z])
     end
+
+    test "keeps a timestamp exactly one hour in the future in the current month" do
+      now = ~U[2026-09-10 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("101300z", now) ==
+               DateTime.to_unix(~U[2026-09-10 13:00:00Z])
+    end
+
+    test "uses the previous month for a timestamp one minute past the clock-skew allowance" do
+      now = ~U[2026-09-10 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("101301z", now) ==
+               DateTime.to_unix(~U[2026-08-10 13:01:00Z])
+    end
+
+    test "accepts the last minute of the day" do
+      now = ~U[2026-09-30 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("092359z", now) ==
+               DateTime.to_unix(~U[2026-09-09 23:59:00Z])
+    end
   end
 
   describe "parse_timestamp/2 hour-minute-second format" do
@@ -80,6 +101,34 @@ defmodule Aprs.UtilityHelpersTest do
       assert UtilityHelpers.parse_timestamp("123000h", now) ==
                DateTime.to_unix(~U[2026-09-02 12:30:00Z])
     end
+
+    test "keeps a timestamp exactly one hour in the future on the current day" do
+      now = ~U[2026-09-02 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("130000h", now) ==
+               DateTime.to_unix(~U[2026-09-02 13:00:00Z])
+    end
+
+    test "uses the previous day for a timestamp one second past the clock-skew allowance" do
+      now = ~U[2026-09-02 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("130001h", now) ==
+               DateTime.to_unix(~U[2026-09-01 13:00:01Z])
+    end
+
+    test "accepts midnight" do
+      now = ~U[2026-09-02 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("000000h", now) ==
+               DateTime.to_unix(~U[2026-09-02 00:00:00Z])
+    end
+
+    test "accepts the last minute and second of the day" do
+      now = ~U[2026-09-03 12:00:00Z]
+
+      assert UtilityHelpers.parse_timestamp("235959h", now) ==
+               DateTime.to_unix(~U[2026-09-02 23:59:59Z])
+    end
   end
 
   describe "parse_timestamp/2 validation" do
@@ -98,6 +147,8 @@ defmodule Aprs.UtilityHelpersTest do
       now = ~U[2026-09-02 12:00:00Z]
 
       assert UtilityHelpers.parse_timestamp("0A2345z", now) == nil
+      assert UtilityHelpers.parse_timestamp("1/0000h", now) == nil
+      assert UtilityHelpers.parse_timestamp("1/0000z", now) == nil
       assert UtilityHelpers.parse_timestamp("092345x", now) == nil
       assert UtilityHelpers.parse_timestamp("09234z", now) == nil
       assert UtilityHelpers.parse_timestamp("09234567", now) == nil

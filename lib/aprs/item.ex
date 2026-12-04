@@ -46,17 +46,15 @@ defmodule Aprs.Item do
   end
 
   def parse(data) do
-    base = %{raw_data: data, data_type: :item}
-
-    case scan_coordinates(data) do
+    case scan_latitude(data) do
       {:ok, latitude, longitude} ->
         %{latitude: parsed_latitude, longitude: parsed_longitude} =
           Aprs.Position.parse_aprs_position(latitude, longitude)
 
-        Map.merge(base, %{latitude: parsed_latitude, longitude: parsed_longitude})
+        %{raw_data: data, data_type: :item, latitude: parsed_latitude, longitude: parsed_longitude}
 
       :error ->
-        base
+        %{raw_data: data, data_type: :item}
     end
   end
 
@@ -66,13 +64,12 @@ defmodule Aprs.Item do
   defp alive_flag(_live_killed), do: 0
 
   # Greedy separator semantics choose the last longitude on the same line
-  # after the first latitude that has any following longitude.
-  @spec scan_coordinates(binary()) :: {:ok, binary(), binary()} | :error
-  defp scan_coordinates(data), do: scan_latitude(data)
-
+  # after the first latitude that has any following longitude. The last
+  # longitude in a run of digits is the one with five whole digits, so longer
+  # runs never need a separate case.
   @spec scan_latitude(binary()) :: {:ok, binary(), binary()} | :error
   defp scan_latitude(<<_byte, rest::binary>> = data) do
-    case latitude_at(data) do
+    case coordinate_at(data, [4, 5], [?N, ?S]) do
       {:ok, latitude, after_latitude} ->
         coordinates_after_latitude(latitude, last_longitude(after_latitude, nil), rest)
 
@@ -91,131 +88,85 @@ defmodule Aprs.Item do
 
   defp coordinates_after_latitude(_latitude, nil, rest), do: scan_latitude(rest)
 
-  @spec latitude_at(binary()) :: {:ok, binary(), binary()} | :error
-  defp latitude_at(<<d1, d2, d3, d4, d5, ?., fraction, rest::binary>> = data)
-       when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) and is_digit(d5) and is_digit(fraction) do
-    finish_latitude(rest, data, 7)
-  end
-
-  defp latitude_at(<<d1, d2, d3, d4, ?., fraction, rest::binary>> = data)
-       when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) and is_digit(fraction) do
-    finish_latitude(rest, data, 6)
-  end
-
-  defp latitude_at(_data), do: :error
-
-  @spec finish_latitude(binary(), binary(), pos_integer()) :: {:ok, binary(), binary()} | :error
-  defp finish_latitude(<<digit, rest::binary>>, data, length) when is_digit(digit) do
-    finish_latitude(rest, data, length + 1)
-  end
-
-  defp finish_latitude(<<direction, rest::binary>>, data, length) when direction in [?N, ?S] do
-    {:ok, binary_part(data, 0, length + 1), rest}
-  end
-
-  defp finish_latitude(_rest, _data, _length), do: :error
-
   @spec last_longitude(binary(), binary() | nil) :: binary() | nil
   defp last_longitude(<<?\n, _::binary>>, candidate), do: candidate
 
   defp last_longitude(<<_byte, rest::binary>> = data, candidate) do
-    case longitude_at(data) do
-      {:ok, longitude} -> last_longitude(rest, longitude)
+    case coordinate_at(data, [5], [?E, ?W]) do
+      {:ok, longitude, _after_longitude} -> last_longitude(rest, longitude)
       :error -> last_longitude(rest, candidate)
     end
   end
 
   defp last_longitude(<<>>, candidate), do: candidate
 
-  @spec longitude_at(binary()) :: {:ok, binary()} | :error
-  defp longitude_at(<<d1, d2, d3, d4, d5, d6, ?., fraction, rest::binary>> = data)
-       when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) and is_digit(d5) and is_digit(d6) and
-              is_digit(fraction) do
-    finish_longitude(rest, data, 8)
+  # A coordinate is the whole digits, a period, one or more fraction digits and
+  # a hemisphere byte. Returns the coordinate text and the bytes after it.
+  @spec coordinate_at(binary(), [pos_integer()], [byte()]) :: {:ok, binary(), binary()} | :error
+  defp coordinate_at(data, whole_digit_counts, hemispheres) do
+    with {whole_digits, <<?., after_period::binary>>} <- digit_run(data, 0),
+         true <- whole_digits in whole_digit_counts,
+         {fraction_digits, <<hemisphere, rest::binary>>} when fraction_digits > 0 <- digit_run(after_period, 0),
+         true <- hemisphere in hemispheres do
+      {:ok, binary_part(data, 0, whole_digits + fraction_digits + 2), rest}
+    else
+      _ -> :error
+    end
   end
 
-  defp longitude_at(<<d1, d2, d3, d4, d5, ?., fraction, rest::binary>> = data)
-       when is_digit(d1) and is_digit(d2) and is_digit(d3) and is_digit(d4) and is_digit(d5) and is_digit(fraction) do
-    finish_longitude(rest, data, 7)
-  end
+  @spec digit_run(binary(), non_neg_integer()) :: {non_neg_integer(), binary()}
+  defp digit_run(<<digit, rest::binary>>, count) when is_digit(digit), do: digit_run(rest, count + 1)
+  defp digit_run(rest, count), do: {count, rest}
 
-  defp longitude_at(_data), do: :error
-
-  @spec finish_longitude(binary(), binary(), pos_integer()) :: {:ok, binary()} | :error
-  defp finish_longitude(<<digit, rest::binary>>, data, length) when is_digit(digit) do
-    finish_longitude(rest, data, length + 1)
-  end
-
-  defp finish_longitude(<<direction, _rest::binary>>, data, length) when direction in [?E, ?W] do
-    {:ok, binary_part(data, 0, length + 1)}
-  end
-
-  defp finish_longitude(_rest, _data, _length), do: :error
-
+  # The status byte is the `!` or `_` among the first ten bytes whose following
+  # bytes rank highest; the earliest wins a tie.
   @spec split_item(String.t()) :: {:ok, String.t(), String.t(), String.t()} | :error
-  defp split_item(data), do: find_status(data, data, 0, nil)
+  defp split_item(data), do: pick_status(data, status_indexes(data, 0), nil)
 
-  @spec find_status(
-          String.t(),
-          binary(),
-          non_neg_integer(),
-          {0..3, non_neg_integer(), byte()} | nil
-        ) :: {:ok, String.t(), String.t(), String.t()} | :error
-  defp find_status(data, <<?!, rest::binary>>, index, candidate) when index <= 9 do
-    candidate = consider_status(data, index, ?!, candidate)
-    find_status(data, rest, index + 1, candidate)
+  @spec status_indexes(String.t(), non_neg_integer()) :: [non_neg_integer()]
+  defp status_indexes(data, index) when index < 10 and index < byte_size(data) do
+    later_indexes = status_indexes(data, index + 1)
+
+    if :binary.at(data, index) in [?!, ?_] do
+      [index | later_indexes]
+    else
+      later_indexes
+    end
   end
 
-  defp find_status(data, <<?_, rest::binary>>, index, candidate) when index <= 9 do
-    candidate = consider_status(data, index, ?_, candidate)
-    find_status(data, rest, index + 1, candidate)
+  defp status_indexes(_data, _index), do: []
+
+  @spec pick_status(String.t(), [non_neg_integer()], {non_neg_integer(), {boolean(), boolean()}} | nil) ::
+          {:ok, String.t(), String.t(), String.t()} | :error
+  defp pick_status(_data, [], nil), do: :error
+
+  defp pick_status(data, [], {index, _rank}) do
+    {:ok, binary_part(data, 0, index), binary_part(data, index, 1), position_after(data, index)}
   end
 
-  defp find_status(data, <<_byte, rest::binary>>, index, candidate) when index <= 9 do
-    find_status(data, rest, index + 1, candidate)
-  end
+  defp pick_status(data, [index | later_indexes], best) do
+    rank = status_rank(data, index)
 
-  defp find_status(data, _remaining, _index, {_rank, status_index, status}) do
-    item_name = binary_part(data, 0, status_index)
-    position_start = status_index + 1
-    position_data = binary_part(data, position_start, byte_size(data) - position_start)
-    {:ok, item_name, <<status>>, position_data}
-  end
-
-  defp find_status(_data, _remaining, _index, nil), do: :error
-
-  @spec consider_status(
-          String.t(),
-          non_neg_integer(),
-          byte(),
-          {0..3, non_neg_integer(), byte()} | nil
-        ) :: {0..3, non_neg_integer(), byte()}
-  defp consider_status(data, index, status, candidate) do
-    rank = position_rank(data, index + 1)
-
-    case candidate do
-      {best_rank, _, _} when best_rank >= rank -> candidate
-      _ -> {rank, index, status}
+    case best do
+      {_best_index, best_rank} when best_rank >= rank -> pick_status(data, later_indexes, best)
+      _ -> pick_status(data, later_indexes, {index, rank})
     end
   end
 
   # Item names may not contain `!` or `_`, but a compressed position can, so the
-  # split is chosen by what actually follows the candidate status byte.
-  @spec position_rank(String.t(), non_neg_integer()) :: 0..3
-  defp position_rank(data, position_start) when position_start < byte_size(data) do
-    position = binary_part(data, position_start, byte_size(data) - position_start)
-    rank_position(uncompressed_position_prefix?(position), position)
+  # split is chosen by what actually follows the candidate status byte. An
+  # uncompressed prefix outranks a compressed one, which outranks neither; the
+  # two prefixes never match the same bytes.
+  @spec status_rank(String.t(), non_neg_integer()) :: {boolean(), boolean()}
+  defp status_rank(data, status_index) do
+    position = position_after(data, status_index)
+    {uncompressed_position_prefix?(position), compressed_position_prefix?(position)}
   end
 
-  defp position_rank(_data, _position_start), do: 0
-
-  @spec rank_position(boolean(), binary()) :: 0..3
-  defp rank_position(true, _position), do: 3
-  defp rank_position(false, position), do: compressed_position_rank(compressed_position_prefix?(position))
-
-  @spec compressed_position_rank(boolean()) :: 0..2
-  defp compressed_position_rank(true), do: 2
-  defp compressed_position_rank(false), do: 0
+  @spec position_after(String.t(), non_neg_integer()) :: String.t()
+  defp position_after(data, status_index) do
+    binary_part(data, status_index + 1, byte_size(data) - status_index - 1)
+  end
 
   @spec uncompressed_position_prefix?(String.t()) :: boolean()
   defp uncompressed_position_prefix?(<<latitude::binary-size(8), _table, longitude::binary-size(9), _::binary>>) do
@@ -238,14 +189,12 @@ defmodule Aprs.Item do
   defp base91_run?(_data), do: false
 
   @spec parse_item_position(String.t()) :: map()
-  defp parse_item_position(<<first_byte, _::binary>> = position_data) when first_byte >= ?0 and first_byte <= ?9 do
+  defp parse_item_position(<<first_byte, _::binary>> = position_data) when is_digit(first_byte) do
     parse_uncompressed_position(position_data)
   end
 
   defp parse_item_position(<<first_byte, _::binary>> = position_data)
-       when byte_size(position_data) >= 13 and
-              (first_byte in [?/, ?\\] or (first_byte >= ?A and first_byte <= ?Z) or
-                 (first_byte >= ?a and first_byte <= ?j)) do
+       when byte_size(position_data) >= 13 and is_compressed_table(first_byte) do
     position_data
     |> parse_compressed_position()
     |> ensure_valid_position(position_data)
@@ -270,12 +219,12 @@ defmodule Aprs.Item do
          <<latitude::binary-size(8), symbol_table_id::binary-size(1), longitude::binary-size(9),
            symbol_code::binary-size(1), comment::binary>>
        ) do
-    position = Aprs.Position.parse_aprs_position(latitude, longitude)
-    ambiguity = Map.get(position, :ambiguity, 0)
+    %{latitude: parsed_latitude, longitude: parsed_longitude, ambiguity: ambiguity} =
+      Aprs.Position.parse_aprs_position(latitude, longitude)
 
     %{
-      latitude: position.latitude,
-      longitude: position.longitude,
+      latitude: parsed_latitude,
+      longitude: parsed_longitude,
       symbol_table_id: symbol_table_id,
       symbol_code: symbol_code,
       comment: comment,
@@ -283,7 +232,6 @@ defmodule Aprs.Item do
       position_format: :uncompressed,
       format: :uncompressed,
       posambiguity: ambiguity,
-      has_position: is_number(position.latitude) and is_number(position.longitude),
       posresolution: Aprs.UtilityHelpers.position_resolution(ambiguity)
     }
   end
@@ -310,7 +258,6 @@ defmodule Aprs.Item do
       format: :compressed,
       compression_type: compression_type,
       posambiguity: 0,
-      has_position: is_number(latitude) and is_number(longitude),
       posresolution: Aprs.UtilityHelpers.compressed_position_resolution()
     }
 

@@ -61,19 +61,16 @@ defmodule Aprs.DeviceParser do
   def extract_device_identifier(_packet), do: nil
 
   @spec destination_identifier(binary()) :: binary()
-  defp destination_identifier(destination) when byte_size(destination) >= 6 do
-    binary_part(destination, 0, 6)
-  end
+  defp destination_identifier(destination), do: binary_slice(destination, 0, 6)
 
-  defp destination_identifier(destination), do: destination
-
+  # A comment shorter than the suffix makes binary_part/3 raise, which fails
+  # the guard, so the clause does not match.
   @spec match_mic_e_device(:mic_e | :mic_e_old, binary()) :: String.t() | nil
   for %{prefix: prefix, suffix: suffix, tocall: tocall} <- @current_mic_e_devices do
     size = byte_size(suffix)
 
     defp match_mic_e_device(:mic_e, <<unquote(prefix), _::binary>> = comment)
-         when byte_size(comment) >= unquote(size) and
-                binary_part(comment, byte_size(comment) - unquote(size), unquote(size)) == unquote(suffix) do
+         when binary_part(comment, byte_size(comment) - unquote(size), unquote(size)) == unquote(suffix) do
       unquote(tocall)
     end
   end
@@ -82,8 +79,7 @@ defmodule Aprs.DeviceParser do
     size = byte_size(suffix)
 
     defp match_mic_e_device(:mic_e_old, <<unquote(prefix), _::binary>> = comment)
-         when byte_size(comment) >= unquote(size) and
-                binary_part(comment, byte_size(comment) - unquote(size), unquote(size)) == unquote(suffix) do
+         when binary_part(comment, byte_size(comment) - unquote(size), unquote(size)) == unquote(suffix) do
       unquote(tocall)
     end
   end

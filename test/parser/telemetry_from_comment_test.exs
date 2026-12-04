@@ -35,6 +35,27 @@ defmodule Aprs.TelemetryFromCommentTest do
       assert {nil, ^comment} = TelemetryFromComment.extract_telemetry_from_comment(comment)
     end
 
+    test "rejects a block with an odd number of bytes" do
+      comment = "Hello |!!!!!| world"
+
+      assert {nil, ^comment} = TelemetryFromComment.extract_telemetry_from_comment(comment)
+    end
+
+    test "accepts only blocks of 4, 6, 8, 10, 12 or 14 bytes" do
+      for size <- 0..16 do
+        comment = "a |" <> String.duplicate("!", size) <> "| b"
+        {telemetry, _cleaned} = TelemetryFromComment.extract_telemetry_from_comment(comment)
+
+        assert is_map(telemetry) == size in [4, 6, 8, 10, 12, 14]
+      end
+    end
+
+    test "rejects a block holding only a sequence pair" do
+      comment = "Hello |!!| world"
+
+      assert {nil, ^comment} = TelemetryFromComment.extract_telemetry_from_comment(comment)
+    end
+
     test "rejects bytes outside the base91 range and missing closing delimiters" do
       invalid_byte = "before |ss1~| after"
       missing_delimiter = "before |ss11 after"
@@ -67,6 +88,20 @@ defmodule Aprs.TelemetryFromCommentTest do
 
       result = TelemetryFromComment.parse_base91_telemetry("AB")
       assert is_integer(result)
+    end
+
+    test "decodes the highest base91 digit in both positions" do
+      assert TelemetryFromComment.parse_base91_telemetry("{{") == 8280
+    end
+
+    test "rejects a byte just above the base91 range in either position" do
+      assert TelemetryFromComment.parse_base91_telemetry("!|") == nil
+      assert TelemetryFromComment.parse_base91_telemetry("|!") == nil
+    end
+
+    test "rejects a byte just below the base91 range in either position" do
+      assert TelemetryFromComment.parse_base91_telemetry("! ") == nil
+      assert TelemetryFromComment.parse_base91_telemetry(" !") == nil
     end
 
     test "returns nil for wrong-size input (fallback clause)" do

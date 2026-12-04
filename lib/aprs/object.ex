@@ -3,6 +3,8 @@ defmodule Aprs.Object do
   APRS object parsing.
   """
 
+  import Aprs.Guards
+
   @typep object_value :: String.t() | integer() | float() | boolean() | atom() | map() | nil
   @typep object_map :: %{:data_type => :object, optional(atom()) => object_value()}
 
@@ -52,14 +54,12 @@ defmodule Aprs.Object do
   defp alive_flag(_live_killed), do: 0
 
   @spec parse_object_position(String.t()) :: map()
-  defp parse_object_position(<<first_byte, _::binary>> = position_data) when first_byte >= ?0 and first_byte <= ?9 do
+  defp parse_object_position(<<first_byte, _::binary>> = position_data) when is_digit(first_byte) do
     parse_object_uncompressed_position(position_data)
   end
 
   defp parse_object_position(<<first_byte, _::binary>> = position_data)
-       when byte_size(position_data) >= 13 and
-              (first_byte in [?/, ?\\] or (first_byte >= ?A and first_byte <= ?Z) or
-                 (first_byte >= ?a and first_byte <= ?j)) do
+       when byte_size(position_data) >= 13 and is_compressed_table(first_byte) do
     parse_object_compressed_position(position_data)
   end
 
@@ -85,14 +85,10 @@ defmodule Aprs.Object do
       format: :compressed,
       compression_type: compression_type,
       posambiguity: 0,
-      has_position: is_number(latitude) and is_number(longitude),
       posresolution: Aprs.UtilityHelpers.compressed_position_resolution()
     }
 
-    Map.merge(
-      base_data,
-      Aprs.CompressedPositionHelpers.convert_compressed_cs(cs, compression_type)
-    )
+    Map.merge(base_data, Aprs.CompressedPositionHelpers.convert_compressed_cs(cs, compression_type))
   end
 
   @spec decode_coordinate(String.t(), (String.t() -> {:ok, float()} | {:error, String.t()})) :: float() | nil
@@ -108,12 +104,12 @@ defmodule Aprs.Object do
          <<latitude::binary-size(8), symbol_table_id::binary-size(1), longitude::binary-size(9),
            symbol_code::binary-size(1), comment::binary>>
        ) do
-    position = Aprs.Position.parse_aprs_position(latitude, longitude)
-    ambiguity = Map.get(position, :ambiguity, 0)
+    %{latitude: parsed_latitude, longitude: parsed_longitude, ambiguity: ambiguity} =
+      Aprs.Position.parse_aprs_position(latitude, longitude)
 
     %{
-      latitude: position.latitude,
-      longitude: position.longitude,
+      latitude: parsed_latitude,
+      longitude: parsed_longitude,
       symbol_table_id: symbol_table_id,
       symbol_code: symbol_code,
       comment: comment,
@@ -121,7 +117,6 @@ defmodule Aprs.Object do
       position_format: :uncompressed,
       format: :uncompressed,
       posambiguity: ambiguity,
-      has_position: is_number(position.latitude) and is_number(position.longitude),
       posresolution: Aprs.UtilityHelpers.position_resolution(ambiguity)
     }
   end

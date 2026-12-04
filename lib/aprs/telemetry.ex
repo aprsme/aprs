@@ -46,17 +46,18 @@ defmodule Aprs.Telemetry do
   end
 
   def parse_definition("EQNS." <> rest) do
+    # A trailing group of fewer than three coefficients matches no pattern, so
+    # the comprehension drops it.
+    coefficient_groups = rest |> String.split(",", trim: true) |> Enum.chunk_every(3)
+
     equations =
-      rest
-      |> String.split(",", trim: true)
-      |> Enum.chunk_every(3, 3, :discard)
-      |> Enum.map(fn [a, b, c] ->
+      for [a, b, c] <- coefficient_groups do
         %{
           a: TelemetryHelpers.parse_coefficient(a),
           b: TelemetryHelpers.parse_coefficient(b),
           c: TelemetryHelpers.parse_coefficient(c)
         }
-      end)
+      end
 
     %{
       data_type: :telemetry_equations,
@@ -156,6 +157,7 @@ defmodule Aprs.Telemetry do
   end
 
   @spec maybe_put_mbits(map(), String.t() | nil) :: map()
-  defp maybe_put_mbits(result, nil), do: result
-  defp maybe_put_mbits(result, bits), do: Map.put(result, :mbits, bits)
+  defp maybe_put_mbits(result, bits) do
+    for {key, value} <- [mbits: bits], value != nil, into: result, do: {key, value}
+  end
 end

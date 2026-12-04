@@ -61,7 +61,7 @@ defmodule Mix.Tasks.Aprs.ParseFile do
 
   defp parse_file(input, output, mode) do
     output |> Path.dirname() |> File.mkdir_p!()
-    io = File.open!(output, [:write, :binary])
+    io = File.open!(output, [:write])
 
     try do
       input

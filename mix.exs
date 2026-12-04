@@ -17,7 +17,8 @@ defmodule Aprs.MixProject do
       docs: docs(),
       # The mix tasks in lib/mix reference Mix, which is not in the default PLT.
       dialyzer: [plt_add_apps: [:mix]],
-      source_url: @source_url
+      source_url: @source_url,
+      aliases: aliases()
     ]
   end
 
@@ -34,8 +35,29 @@ defmodule Aprs.MixProject do
       {:mix_test_watch, "~> 1.4", only: [:dev, :test]},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: :dev, runtime: false},
-      {:styler, "~> 1.12", only: [:dev, :test], runtime: false}
+      {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
+      {:muex, "~> 0.13", only: [:dev, :test], runtime: false}
     ]
+  end
+
+  defp aliases do
+    [muex: [&use_bsd_cp_on_macos/1, "muex"]]
+  end
+
+  # muex copies its sandboxes with `cp -Rc` on macOS, a BSD-only flag. The nix
+  # elixir wrapper prepends GNU coreutils to PATH, so that `cp` rejects `-c`.
+  # Dropping coreutils from this VM's PATH lets /bin/cp win again.
+  defp use_bsd_cp_on_macos(_args) do
+    if match?({:unix, :darwin}, :os.type()) do
+      path =
+        "PATH"
+        |> System.get_env("")
+        |> String.split(":")
+        |> Enum.reject(&String.contains?(&1, "-coreutils-"))
+        |> Enum.join(":")
+
+      System.put_env("PATH", path)
+    end
   end
 
   defp package do

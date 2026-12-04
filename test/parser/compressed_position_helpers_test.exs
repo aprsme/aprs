@@ -46,6 +46,19 @@ defmodule Aprs.CompressedPositionHelpersTest do
       assert {:ok, _} = Aprs.CompressedPositionHelpers.convert_compressed_lat("1234")
       assert {:ok, _} = Aprs.CompressedPositionHelpers.convert_compressed_lat("!@#$")
     end
+
+    test "decodes the APRS101 example latitude of 49.5 degrees" do
+      assert {:ok, 49.5} = Aprs.CompressedPositionHelpers.convert_compressed_lat("5L!!")
+    end
+
+    test "accepts exactly 90 degrees south" do
+      assert {:ok, -90.0} = Aprs.CompressedPositionHelpers.convert_compressed_lat("{{!!")
+    end
+
+    test "rejects a latitude with a non-base-91 byte among valid ones" do
+      assert {:error, "Invalid compressed latitude - contains non-ASCII characters"} =
+               Aprs.CompressedPositionHelpers.convert_compressed_lat("!|!!")
+    end
   end
 
   describe "convert_compressed_lon/1" do
@@ -91,6 +104,22 @@ defmodule Aprs.CompressedPositionHelpersTest do
       assert {:ok, _} = Aprs.CompressedPositionHelpers.convert_compressed_lon("ABCD")
       assert {:ok, _} = Aprs.CompressedPositionHelpers.convert_compressed_lon("1234")
       assert {:ok, _} = Aprs.CompressedPositionHelpers.convert_compressed_lon("!@#$")
+    end
+
+    test "decodes the APRS101 example longitude of 72.75 degrees west" do
+      assert {:ok, lon} = Aprs.CompressedPositionHelpers.convert_compressed_lon("<*e7")
+      assert_in_delta lon, -72.75, 1.0e-5
+    end
+
+    test "accepts exactly 180 degrees east" do
+      assert {:ok, 180.0} = Aprs.CompressedPositionHelpers.convert_compressed_lon("{{!!")
+    end
+
+    test "rejects a longitude with a non-base-91 byte among valid ones" do
+      for lon <- ["!|!!", "!!|!"] do
+        assert {:error, "Invalid compressed longitude - contains non-ASCII characters"} =
+                 Aprs.CompressedPositionHelpers.convert_compressed_lon(lon)
+      end
     end
   end
 
@@ -209,6 +238,13 @@ defmodule Aprs.CompressedPositionHelpersTest do
       assert Aprs.CompressedPositionHelpers.convert_compressed_cs("!!", " ") == %{
                course: 360,
                speed: 0.0
+             }
+    end
+
+    test "decodes the speed of a due-north course" do
+      assert Aprs.CompressedPositionHelpers.convert_compressed_cs("!P", " ") == %{
+               course: 360,
+               speed: 1.08 ** 47 - 1
              }
     end
 

@@ -186,15 +186,16 @@ defmodule Aprs.ObjectTest do
     end
 
     test "parses HHMMSSh timestamps as today's UTC time" do
+      # Midnight has always passed, so it resolves to today at any hour of the day.
       started_on = Date.utc_today()
-      result = Object.parse(";LEADER   *120000h4903.50N/07201.75W>Test")
+      result = Object.parse(";LEADER   *000000h4903.50N/07201.75W>Test")
       finished_on = Date.utc_today()
 
       assert is_integer(result.timestamp)
       {:ok, timestamp} = DateTime.from_unix(result.timestamp)
 
       assert DateTime.to_date(timestamp) in [started_on, finished_on]
-      assert DateTime.to_time(timestamp) == ~T[12:00:00]
+      assert DateTime.to_time(timestamp) == ~T[00:00:00]
     end
 
     test "parses weather for objects using the weather symbol" do
