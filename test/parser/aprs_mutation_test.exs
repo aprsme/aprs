@@ -566,6 +566,34 @@ defmodule Aprs.AprsMutationTest do
       assert extended.message_ack == "12345"
     end
 
+    test "an empty reply-ack leaves the message number alone" do
+      assert parse!("N0CALL>APRS::N0CALL   :hi{AB}").data_extended == %{
+               data_type: :message,
+               addressee: "N0CALL",
+               message: "hi",
+               message_text: "hi",
+               message_number: "AB"
+             }
+    end
+
+    test "a non-alphanumeric reply-ack makes the whole text a message without a number" do
+      assert parse!("N0CALL>APRS::N0CALL   :hi{AB}!").data_extended == %{
+               data_type: :message,
+               addressee: "N0CALL",
+               message: "hi{AB}!",
+               message_text: "hi{AB}!"
+             }
+    end
+
+    test "a six character reply-ack makes the whole text a message without a number" do
+      assert parse!("N0CALL>APRS::N0CALL   :hi{AB}123456").data_extended == %{
+               data_type: :message,
+               addressee: "N0CALL",
+               message: "hi{AB}123456",
+               message_text: "hi{AB}123456"
+             }
+    end
+
     test "a telemetry definition message is a telemetry message" do
       assert parse!("N0CALL>APRS::N0CALL   :PARM.Battery,Btemp").data_extended == %{
                data_type: :telemetry_message,
