@@ -11,6 +11,7 @@ defmodule Aprs.MixProject do
       elixir: "~> 1.17",
       start_permanent: Mix.env() == :prod,
       compilers: Mix.compilers(),
+      elixirc_options: [warnings_as_errors: true],
       deps: deps(),
       description: "APRS packet parser for Elixir (aprs)",
       package: package(),
