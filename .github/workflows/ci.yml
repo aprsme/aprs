@@ -24,6 +24,12 @@ jobs:
           version-file: .tool-versions
           version-type: strict
 
+      # The lynx dependency builds its Lean library with `lake` when it compiles.
+      - name: Set up Lean
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
       - name: Restore dependency and build caches
         uses: actions/cache@v6
         with:
