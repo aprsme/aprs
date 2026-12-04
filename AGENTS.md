@@ -45,6 +45,15 @@ The library has **no runtime dependencies** — it is pure Elixir and relies onl
 - Survivors that remain are provably equivalent: swapped keys in a map literal, swapped `nil, nil` in a tuple, swapped unused parameter names, `Map.put` against `Map.put_new` where the key can never exist, and comparisons of two adjacent millisecond clock reads.
 - Files named `*_mutation_test.exs` hold tests added to kill mutants. They are ordinary tests: name them by behavior.
 
+### Formal verification (Lynx)
+- `mix laws` - verify the laws in `test/laws/` with Lean (alias for `mix test --only laws`). `mix test` skips them (`exclude: [:laws]` in `test/test_helper.exs`), so CI needs no Lean.
+- Needs `lake` on `PATH` (install elan, e.g. `brew install elan-init`); `lean-toolchain` pins Lean `v4.36.0`, the version Lynx 0.2 uses. Update both together.
+- `lynx` is `only: [:dev, :test]` and not `runtime: false`: Lynx starts a process that `Lynx.Case` calls at compile time.
+- A law is a Lean proof checked by the kernel, not a test: it holds for every input. Debug with `LYNX_DEBUG=lean mix laws` (writes the translated Lean to `tmp/`), `LYNX_CACHE=0` to bypass the cache.
+- Lynx translates the whole call graph. A function that interpolates (`"#{x}"`) needs `cutoff &String.Chars.to_string/1` in the laws group, and every law then has to exclude the inputs that reach it.
+- Not provable yet: anything through `:binary.split/match`, `String.replace`, `Bitstring.extract` (binary pattern matches on an unknown binary) or floats. Their translation is opaque to `simp`.
+- Proofs use core Lean only (no Mathlib): `interval_cases` is unavailable, use `omega` plus `rcases ... with rfl | rfl`.
+
 ### Code Quality
 - `mix format` - Format code according to `.formatter.exs` (uses the Styler plugin, so formatting also rewrites style)
 - `mix credo` - Static code analysis and style checking (config in `.credo.exs`; max line length 120)

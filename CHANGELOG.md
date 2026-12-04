@@ -50,6 +50,10 @@ corrects a value or decodes something that was previously ignored.
 ### Added
 - `Aprs.UtilityHelpers.parse_timestamp/2` reads the eight-digit month-day-hour-minute
   timestamp of a positionless weather report.
+- Formal verification of small parts of the parser with [Lynx](https://hex.pm/packages/lynx)
+  and Lean 4 (`mix laws`, development only; `lynx` is `only: [:dev, :test]` and is not
+  a dependency of the published package). Laws cover `Aprs.Guards`, `Aprs.AX25` and
+  `Aprs.PHGHelpers`.
 
 ### Changed
 - `mix aprs.parse_feed --duration` accepts fractional seconds, and a run now
