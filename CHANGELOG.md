@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-04
+
+Includes the 2.0.2 changes below, which were never published to Hex.
+
 ### Fixed
 Decoded values that disagreed with the APRS protocol reference. The decoder stays
 loose: no packet that parsed before is now rejected, and every change below
